@@ -470,13 +470,29 @@ export function CollageEditorV2({
               </div>
               <div className="cv2-lab">A different value per photo</div>
               <div className="cv2-cards">
-                <button type="button" onClick={() => setSpec({ photos: photosNow().map((p, i) => ({ ...p, size: Math.round((0.7 + 0.6 * hash01(Number(spec.seed) || 1, i, 91)) * 100) / 100 })) })}><Dice1 size={12}/> sizes</button>
+                <button type="button" className={spec.randomSize === true ? 'on' : ''}
+                        title="Let the render pick each mat's size from the seed, between the two numbers under this row — and drop any size a photo already has, which would overrule it"
+                        onClick={() => setSpec(spec.randomSize === true
+                          ? { randomSize: undefined }
+                          : { randomSize: true, photos: photosNow().map(photo => { const { size, ...rest } = photo; return rest as CollagePhoto }) })}><Dice1 size={12}/> sizes</button>
                 <button type="button" onClick={() => roll('enter', true)}><Dice1 size={12}/> entrances</button>
                 <button type="button" onClick={() => roll('exit', true)}><Dice1 size={12}/> exits</button>
                 <button type="button" onClick={() => setSpec({ photos: photosNow().map((p, i) => ({ ...p, rot: Math.round((hash01(Number(spec.seed) || 1, i, 43) - 0.5) * 160) / 10 })) })}><Dice1 size={12}/> tilts</button>
                 <button type="button" onClick={() => setSpec({ photos: photosNow().map((p, i) => ({ ...p, delay: Math.round(defaultDelay(photosNow().length, i) * 100) / 100 })) })}><Dice1 size={12}/> waits</button>
-                <button type="button" className={spec.randomSize === true ? 'on' : ''} onClick={() => setSpec({ randomSize: !(spec.randomSize === true) })}
-                        title="Let the render pick the sizes from the seed, so a re-render replays them"><Dices size={12}/> random sizes</button>
+                <button type="button" onClick={() => setSpec({ animFamilies: ANIM_FAMILIES, animSeed: undefined })}
+                        title="Roll the whole entrance catalogue, not just the five classic ones"><Dices size={12}/> everything</button>
+              </div>
+              <div className="cv2-row">
+                <span className="cv2-lab">Random sizes</span>
+                <label title="The smallest mat the seed may pick, as a share of the arrangement's own size"><small>min</small>
+                  <input type="range" min={50} max={150} step={5} value={Math.round((spec.randomSizeMin ?? 0.7) * 100)}
+                         onChange={event => setSpec({ randomSize: true, randomSizeMin: Math.min(Number(event.target.value), Math.round((spec.randomSizeMax ?? 1.3) * 100)) / 100 })}/>
+                  <b>{Math.round((spec.randomSizeMin ?? 0.7) * 100)}%</b></label>
+                <label title="The largest mat the seed may pick"><small>max</small>
+                  <input type="range" min={50} max={150} step={5} value={Math.round((spec.randomSizeMax ?? 1.3) * 100)}
+                         onChange={event => setSpec({ randomSize: true, randomSizeMax: Math.max(Number(event.target.value), Math.round((spec.randomSizeMin ?? 0.7) * 100)) / 100 })}/>
+                  <b>{Math.round((spec.randomSizeMax ?? 1.3) * 100)}%</b></label>
+                <span className="cv2-note">The range the render and the preview both pick from — `photoSize()` derives it from the seed, so the same project replays the same sizes. A photo given an explicit size above keeps it.</span>
               </div>
             </Section>
           </div>
