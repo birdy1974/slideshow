@@ -687,6 +687,111 @@ takes the Σ-delay start, the shared hold and its own exit offset, and the graph
 generates is byte-identical — `normalize_collage` drops an empty or nonsense field
 rather than writing a `0`, so even "cleared" is no change to the file.
 
+## What a single photo can decide for itself
+
+Everything in this section is stored **on the photo**, absent means "what the pile says",
+and each feature is answered identically by `photo_state()` and by the filter graph.
+
+### Captions: one line that belongs to one photo
+
+The slide's own title is the caption text layer — libass, timed by the timeline, one per
+slide. A **photo caption** is the other thing: a line under the picture on the mat, which
+has to arrive with that photo's entrance, tilt with its resting angle, dim with its
+opacity, and leave with its exit.
+
+It is therefore drawn **on the sprite**, and the place it goes is the whole design:
+
+```
+[{i}:v]{crop}{look}{mirror}{scale}{pad=mat}{drawtext}{loop}{dim}{look-filters}format=rgba{opacity}{mask}
+```
+
+Right after the mat is padded, before the still is looped, before the depth dim, the look
+filters, the photo's own opacity and the shape mask. So the line is repeated with the
+picture instead of being painted every frame, it greys out with the pile, it fades with the
+photo, and it is clipped by the same rounded or circular mask as the mat it sits on — all
+of which the preview gets for free by making the `<figcaption>` a **child** of the mat
+element: the same four things are inherited from the same parent, and no per-frame
+JavaScript is involved at all.
+
+The line's placement is five numbers — `mat_w`, `mat_h`, `photo_h`, `border`, `bottom` —
+run through `caption_filter()` in `backend/app/collage.py` and `captionLayout()` in
+`src/collageCore.ts`. The band under a polaroid mat belongs to the caption; when the frame
+has no room (`shape: none`, no border) the line moves inside the picture's lower edge
+instead. Both engines round a half-pixel **up** (Python uses `floor(x + 0.5)`, because its
+`round()` rounds a .5 to even and JavaScript's rounds up); `CaptionTwinTest` compares the
+`fontsize`, the `y` and the `x` expression case by case.
+
+Text goes through three parsers before it reaches the pixels — the graph reader, the option
+splitter and drawtext itself — so it is escaped with the app's own
+`ff_escape_drawtext()`: an apostrophe survives (`Oma's Verjaardag 2006` once produced
+`No such filter: '0)'`), `%{...}` cannot expand metadata, and the whole value is quoted.
+
+Three choices are deliberate:
+
+- **The pile's `caption` is a style, never a sentence.** It supplies size, colour,
+  treatment, alignment and family to every photo that has something to say; a photo with
+  nothing to say stays uncaptioned, so setting one look for the collage cannot print one
+  word on twelve pictures.
+- **A chosen value is kept even when it equals the default.** "plain" on one photo is an
+  answer to the pile's "band"; dropping it would let the inherited style win again on
+  reopen. A photo with *no* caption writes nothing, which is what keeps an untouched pile
+  byte-identical.
+- **No font, no caption.** `caption_fontfile()` resolves the caption's family, then the
+  slide's, then `CAPTION_FONT_FALLBACK` (`Montserrat`, the project's default caption face).
+  Each step also tries the same family's bold / italic cut before giving up on it, and if
+  nothing in the fonts directory can be opened the `drawtext` is left out: a missing line of
+  text costs a caption, a bad path costs the render.
+
+The family is chosen with the app's own **`FontPicker`** — every bundled face drawn in itself,
+searchable, grouped — and not a text box, because a name typed by hand is a name the render
+may have no file for and a plain `<select>` cannot show what a handwriting font looks like.
+The chip displays `captionFontFamily(cap.font, item.fontFamily)` — the *result* of the chain,
+the same three steps `caption_fontfile()` walks — so the name the person reads is the name
+the MP4 opens, and a **slide's** button next to it writes the override away again.
+`CaptionFontTest` holds all of that, including the claim the picker itself makes: every family
+in `registry/fonts.json` resolves to a real file in the fonts directory.
+
+### depth / Ken Burns / sway, per photo
+
+All three used to be one boolean for the pile. Each is now askable of a single photo
+through `photo_switch(spec, i, key)`, and it is **tri-state**: an absent field inherits the
+pile, `true` forces it on, `false` forces it off. An explicit `false` is a decision, so the
+save gate keeps it instead of dropping it as a default — in both engines.
+
+The consequences were worked through rather than assumed:
+
+- `push_depth()` gates on the photo's own flag but keeps the **pile's** animation gate: a
+  photo with a different entrance is still part of the same pile, and the push is about the
+  others landing on top of it.
+- A photo that opts out of Ken Burns also opts out of the **size ladder's tail**: the ladder
+  samples the twin until the last moment the sprite changes, so `tail =
+  photo_ken_burns(...) or motion in SCALE_MOTIONS` — otherwise the ladder stops at the
+  entrance and the MP4 freezes at the landed size while the preview zooms.
+- A photo that opts out of sway also loses its **canvas headroom**: `choreography_spin()`
+  is asked per photo, so a still neighbour does not pay for a swaying one's sprite canvas.
+- `dim_ladder(i)` returns nothing for a photo whose depth is off, so no `sendcmd`/`eq` is
+  emitted for it at all — the graph gets smaller, not just flatter.
+
+### The handle a transition dissolves from
+
+The join renders each slide `content + incoming handle + outgoing handle` frames long, so an
+xfade has real frames at both ends without stealing time from either hold. For a collage
+that meant the outgoing handle was **bare background**: every photo had left at the end of
+the content, so a crossfade out of a collage faded from an empty frame.
+
+`collage_graph()` now derives its own `exit_tail = duration − lead_in − hold` and adds it
+to the **unauthored** departure branch of `exit_start()`. A photo whose departure comes from
+the schedule drifts into the handle, which is what the viewer then sees dissolve; a photo
+with its own `leave` or `until` does not move by a millisecond, because the bar's edge is
+the promise. `last_photo_gone()` is called without the tail, so the slide's length — and the
+bar's right edge — stay exactly what they were, and the handle stays the free time it is.
+With no handle (a standalone slide, or every test that passes `duration ==
+collage_duration(spec)`) the tail is 0 and the graph is byte-identical to before.
+
+This is the same relationship the preview already has to the render: the stage draws one
+slide without handles, so the MP4's times differ by `lead_in` at the front and by the
+outgoing handle at the back, and by nothing else in between.
+
 ## Preview and MP4: what makes them agree
 
 The two engines are written to say the same thing, and three kinds of test hold
@@ -833,3 +938,11 @@ measured rather than assumed:
   placements must match `collage.py`.
 - `backend/tests/test_collage_camera_ffmpeg.py`, `test_collage_orientation.py` —
   camera moves and EXIF orientation through the same chain.
+- `backend/tests/test_collage_photo_captions.py` — the three features above. The caption
+  model (shorthand strings, empty text, clamps, what is written and what is not), where the
+  `drawtext` sits in the sprite chain, the escaping, the placement numbers against the
+  editor's own `captionLayout()` through a node driver (`tests/collage_caption.mjs`), the
+  tri-state switches through the graph (`eq@dim`, the `sin(2.15*t+…)` term, the ladder tail)
+  and the transition handle's effect on authored versus scheduled departures. Two cases
+  render with FFmpeg and count the ink: an uncaptioned mat has no dark pixel anywhere in the
+  frame, a captioned one has hundreds of them.

@@ -938,8 +938,10 @@ def compile_stack(cap: Caption, layout: Layout) -> Ctx:
         if ("rx" in tracks or "ry" in tracks) and _level_rank(L.unit) > _level_rank(gran):
             if org_level is None or _level_rank(L.unit) > _level_rank(org_level):
                 org_level = L.unit
-    return Ctx(cap=cap, layout=layout, stack=resolved, gran=gran, levels=levels, units=units, anc=group_anc,
-               content=content, warnings=warnings, conflicts=conflicts, base=rgb(cap.colour), org_level=org_level)
+    ctx = Ctx(cap=cap, layout=layout, stack=resolved, gran=gran, levels=levels, units=units, anc=group_anc,
+              content=content, warnings=warnings, conflicts=conflicts, base=rgb(cap.colour), org_level=org_level)
+    _roll_warnings(ctx)
+    return ctx
 
 
 def _in_range(L: _L, u: Unit) -> bool:
@@ -1052,6 +1054,71 @@ def _pnum(ctx: Ctx, L: _L, v: Any, default: float) -> float:
     return default if n is None else n
 
 
+def block_extent(ctx: Ctx) -> tuple[float, float]:
+    """The text block's own size in pixels: (width of the widest line, total height).
+
+    The `text` unit is the block, and `build_layout` gives it exactly those extents — which is
+    what a scroll needs: the distance a credits column has to travel is the frame's height *plus*
+    the block's height, or the last line never appears.
+    """
+    whole = (ctx.layout.units.get("text") or [None])[0]
+    return (whole.w, whole.h) if whole else (0.0, 0.0)
+
+
+def roll_span(ctx: Ctx, axis: str) -> float:
+    """How far a roll travels, in em — the unit the `x`/`y` channels are written in."""
+    w, h = block_extent(ctx)
+    frame = ctx.cap.frame_w if axis == "x" else ctx.cap.frame_h
+    extent = w if axis == "x" else h
+    return (frame + extent) / max(1e-6, ctx.cap.em)
+
+
+# How fast scrolling text may go before it stops being readable, in em per second. One em is one
+# line of the caption, so this is about three lines a second: the pace of a person reading a
+# credits column aloud, not the pace at which they can catch a name.
+READ_EM_PER_S = 4.0
+
+
+def _rolls(fx: dict) -> list[tuple[str, dict]]:
+    """The roll generators a layer's tracks use, with the channel each one drives."""
+    return [(ch, tr["roll"]) for ch, tr in (fx.get("tracks") or {}).items()
+            if isinstance(tr, dict) and isinstance(tr.get("roll"), dict)]
+
+
+def _roll_warnings(ctx: Ctx) -> None:
+    """Fill versus Fit, told to the person rather than silently accepted.
+
+    A roll with a speed is a *rate*: `span / speed` seconds of window, and a long credits column
+    at a readable pace needs more slide than there is. Fitting the travel into the window instead
+    (speed 0) always works — and always makes the last lines unreadably fast. The engine cannot
+    choose for them, but it can say what the choice costs, on both sides of it.
+    """
+    for L in ctx.stack:
+        for _, g in _rolls(L.fx):
+            speed = _pnum(ctx, L, g.get("speed"), 0.0)
+            span = roll_span(ctx, str(g.get("axis", "y")))
+            ws, we = layer_window(ctx, L)
+            room = max(0.0, we - ws - L.delay)
+            label = str(L.fx.get("label"))
+            if speed <= 0:
+                # Fit: the roll finishes by definition, repeat or not, so the only thing that can go
+                # wrong is the price — the rate it had to invent to pay for it.
+                if room > 0.0 and span / room > READ_EM_PER_S:
+                    ctx.warnings.append(
+                        f"'{label}' has to move {span / room:.1f} em/s to finish in {room:.1f}s, "
+                        f"which is faster than most people read — lengthen the slide, use fewer "
+                        f"lines, or set a speed and let the roll keep its own pace")
+                continue
+            need = span / speed
+            # a repeating roll (the ticker) never runs out of road, so only a single pass can be
+            # promised more window than the slide has
+            if not g.get("repeat") and need > room + 0.05:
+                ctx.warnings.append(
+                    f"'{label}' needs {need:.1f}s to scroll {span:.0f} em at "
+                    f"{speed:.2f} em/s and the text window is {room:.1f}s — lengthen the slide, "
+                    f"raise the speed, or set the speed to 0 to fit the travel into the window")
+
+
 def _generator(ctx: Ctx, L: _L, spec: dict, u: float, tl: float, useed: int) -> float:
     if "sine" in spec:
         g = spec["sine"]
@@ -1095,6 +1162,29 @@ def _generator(ctx: Ctx, L: _L, spec: dict, u: float, tl: float, useed: int) -> 
         v = (_pnum(ctx, L, g.get("base", 0.0), 0.0)
              + _pnum(ctx, L, g.get("velocity"), 0.0) * s
              + 0.5 * _pnum(ctx, L, g.get("gravity"), 0.0) * s * s)
+    elif "roll" in spec:
+        # Scrolling credits and the stock ticker — FotoMagico's two text motions this app did not
+        # have. Both are one straight travel, and the whole of it is measured rather than typed:
+        # the distance is the frame's own extent plus the block's, so the last line really does
+        # reach the top instead of stopping 5 em short of it.
+        #
+        # Fit (speed 0) spreads that travel over the text window, which always works and reads
+        # differently for every length of text. Fill (a speed) keeps the rate, which is what
+        # credits and tickers are actually doing — and then the slide has to be long enough, so
+        # `_roll_warnings` says by how much it isn't. A repeating roll wraps instead of stopping,
+        # and because the wrap distance includes the block's own width the line teleports while it
+        # is off screen, which is the one place a discontinuity is invisible.
+        g = spec["roll"]
+        span = roll_span(ctx, str(g.get("axis", "y")))
+        speed = _pnum(ctx, L, g.get("speed"), 0.0)
+        if speed > 0:
+            travelled = speed * max(0.0, tl)
+            travelled = travelled % span if (g.get("repeat") and span > 0) else min(travelled, span)
+        else:
+            travelled = _clamp01(u) * span
+        # centred travel: the block starts one half-span below (or right of) where it ends, so a
+        # roll that stops mid-way stops in the middle of the frame rather than at the edge
+        v = span / 2 - travelled
     else:
         v = 0.0
     if "env" in spec:

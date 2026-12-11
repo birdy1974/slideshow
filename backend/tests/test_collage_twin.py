@@ -8,8 +8,6 @@ tolerance far below anything visible on screen.
 """
 from __future__ import annotations
 
-import math
-
 import json
 import re
 import unittest
@@ -57,6 +55,9 @@ from app.collage import (
     photo_delay,
     photo_size,
     photo_start,
+    photo_window,
+    last_photo_gone,
+    quantise_seconds,
     photo_at,
     photo_until,
     exit_start,
@@ -833,6 +834,60 @@ def _cases() -> list[dict]:
                   round(w_tiny - 0.04, 3), w_tiny, round(w_tiny + 0.04, 3)],
         "hashArgs": [17, 4, 61], "matW": 30,
     })
+    # Four boundaries per photo: `at → land → leave → until` as the lane writes them.
+    # A stretched arrival (`land` well past the animation's own length), a squeezed one
+    # (`land` that asks for less than any window can give, so it floors), a departure whose
+    # fly is the span between `leave` and `until`, a cut (`exit none`) that closes on
+    # `leave` alone, and a photo whose `land` sits before its `at` — an order neither
+    # engine can honour, so neither may keep it. Every time brackets an edge computed from
+    # the same helpers, so the samples cannot drift out of the windows they test.
+    four = _spec("grid", "drop", "4:3", 5, 31, delays=[0.4, 0.4, 0.4, 0.4, 0.4], hold=1.5, exit="sweep")
+    four["photos"][1]["at"] = 1.2
+    four["photos"][1]["land"] = 3.1          # arrival stretched to 1.9 s (drop's own: 0.55)
+    four["photos"][1]["leave"] = 4.4
+    four["photos"][1]["until"] = 5.2         # …and the fly is exactly that 0.8 s span
+    four["photos"][2]["at"] = 0.6
+    four["photos"][2]["land"] = 0.62         # a window dragged shut: the floor speaks
+    four["photos"][3]["exit"] = "none"
+    four["photos"][3]["leave"] = 2.0         # a cut: `leave` is where the photo stops
+    four["photos"][3]["until"] = 2.4
+    four["photos"][4]["at"] = 2.5
+    four["photos"][4]["land"] = 1.0          # not after its own start: dropped by both
+    four["photos"][4]["until"] = 3.4
+    four["photos"][4]["leave"] = 4.0         # not before its stop: dropped by both
+    f_spec = normalize_collage({"collage": four})
+    f_edges: list[float] = [0.0]
+    for i in range(5):
+        for key in ("start", "land", "leave", "gone"):
+            f_edges.append(round(photo_window(f_spec, i)[key], 3))
+    cases.append({
+        "id": "lanes-four-boundaries",
+        "spec": four,
+        "aspect": 16 / 9, "leadIn": 0.3,
+        "times": sorted({round(v + d, 3) for v in f_edges for d in (-0.04, 0.0, 0.04)}),
+        "hashArgs": [31, 5, 61], "matW": 30,
+    })
+    # Per-photo extras: opacity dims the composited result, a mirror rides the transform,
+    # and a switched-off photo is not composited at all — so the state, the overlay window
+    # and the slide's own length all have to answer for it identically in both engines. The
+    # times straddle every photo's window because a hidden photo must vanish at the same
+    # frame the render refuses to composite.
+    extras = _spec("grid", "drop", "4:3", 4, 13, delays=[0.4, 0.4, 0.4, 0.4], hold=1.5, exit="sweep")
+    extras["photos"][0]["opacity"] = 0.45
+    extras["photos"][1]["flipH"] = True
+    extras["photos"][1]["opacity"] = 0.8
+    extras["photos"][2]["flipV"] = True
+    extras["photos"][3]["hidden"] = True
+    extras["photos"][3]["until"] = 2.4
+    e_spec = normalize_collage({"collage": extras})
+    e_times = sorted({round(photo_window(e_spec, i)[k] + d, 3)
+                      for i in range(4) for k in ("start", "land", "leave", "gone") for d in (-0.04, 0.04)})
+    cases.append({
+        "id": "per-photo-extras",
+        "spec": extras,
+        "aspect": 16 / 9, "leadIn": 0.0, "times": [0.0] + e_times,
+        "hashArgs": [13, 4, 61], "matW": 30,
+    })
     return cases
 
 
@@ -868,6 +923,17 @@ class CollageTwinTest(unittest.TestCase):
                 assert a["id"] == mid, f"{where} motion: {a} != {(mid, amt)}"
                 assert abs(a["amount"] - amt) < TOL, f"{where} motion amount: {a} != {(mid, amt)}"
             # A motion's own duration and target, and the headroom they imply.
+            # The four boundaries of every photo's window, on the slide's own clock.
+            # A timing bar is only worth building if both engines answer this the same way.
+            assert len(got["window"]) == n_photos, where
+            for i, win in enumerate(got["window"]):
+                py_win = photo_window(spec, i, lead_in)
+                for key in ("start", "land", "leave", "gone"):
+                    assert abs(win[key] - py_win[key]) < TOL, f"{where} photo {i} window {key}: {win} != {py_win}"
+            assert abs(got["gone"] - last_photo_gone(spec, lead_in)) < TOL, f"{where} last photo gone"
+            assert [[round(v, 6) for v in row] for row in got["quantised"]] == [
+                [round(quantise_seconds(v, fps), 6) for fps in (24, 25, 30, 60)] for v in (2.04, 0.333, 5.9)
+            ], f"{where} frame-rate quantisation"
             for i in range(n_photos):
                 assert abs(lanes["motionDuration"][i] - photo_motion_duration(spec, i)) < TOL, (
                     f"{where} photo {i} motion duration")
@@ -1037,7 +1103,7 @@ class CollageTwinTest(unittest.TestCase):
         assert abs(collage_duration(_spec("grid", "pop", "square", 1, 1, delays=[0.15], hold=1)) - 1.65) < TOL
         assert abs(collage_duration(_spec("grid", "swing", "square", 1, 1, delays=[0.15], hold=1)) - 3.15) < TOL
         # 'none': every photo is on screen from frame one, so just the hold
-        assert abs(collage_duration(_spec("grid", "none", "square", 5, 1, delays=[3, 3, 3, 3, 3], hold=2.5)) - 17.5) < TOL
+        assert abs(collage_duration(_spec("grid", "none", "square", 5, 1, delays=[3, 3, 3, 3, 3], hold=2.5)) - 2.5) < TOL
         # missing hold defaults to 2 s
         assert abs(collage_duration(_spec("stack", "drop", "4:3", 1, 1)) - 2.7) < TOL
         # an empty collage has no timing to derive
@@ -1401,13 +1467,13 @@ class CollageTwinTest(unittest.TestCase):
     def test_exit_math_and_derived_duration(self):
         spec = _spec("stack", "drop", "4:3", 4, 1, delays=[0.15, 0.3, 0.3, 0.3], hold=2)
         assert exit_mode(spec) == "none" and exit_total(spec) == 0.0
-        assert abs(collage_duration(spec) - base_duration(spec) - 2) < TOL
+        assert abs(collage_duration(spec) - base_duration(spec)) < TOL
         for mode, total in (("sweep", 0.45 + 0.05 * 3), ("shuffle", 0.4 + 0.1 * 3),
                             ("deal", 0.32 + 0.22 * 3)):
             exited = _spec("stack", "drop", "4:3", 4, 1, delays=[0.15, 0.3, 0.3, 0.3], hold=2, exit=mode)
             assert exit_mode(exited) == mode
             assert abs(exit_total(exited) - total) < TOL, mode
-            assert abs(collage_duration(exited) - (base_duration(exited) + total + 2)) < TOL, mode
+            assert abs(collage_duration(exited) - (base_duration(exited) + total)) < TOL, mode
         # deal clears the pile top-first: photo n-1 leaves immediately, photo 0 last
         deal = _spec("stack", "drop", "4:3", 4, 1, exit="deal")
         assert [exit_offset(deal, i) for i in range(4)] == [0.66, 0.44, 0.22, 0.0]
@@ -1415,7 +1481,7 @@ class CollageTwinTest(unittest.TestCase):
         assert _ae([exit_offset(sweep, i) for i in range(4)], [0.0, 0.05, 0.1, 0.15])
         # 'none' entrance: the exit still applies after the plain hold
         plain = _spec("grid", "none", "4:3", 3, 1, hold=2, exit="sweep")
-        assert abs(collage_duration(plain) - (base_duration(plain) + 2 + 0.45 + 0.05 * 2)) < TOL
+        assert abs(collage_duration(plain) - (2 + 0.45 + 0.05 * 2)) < TOL
 
 
     def test_exit_state_curves(self):
@@ -1631,7 +1697,6 @@ class CollageTwinTest(unittest.TestCase):
             assert abs(first - (photo_start(nspec, photo_i, 0.5) - 0.003)) < 0.002, (photo_i, first)
         # flip: width follows the outBack curve, height only the depth shrink
         flip_spec = _spec("grid", "flip", "4:3", 2, 3, depth=True)
-        flip_spec["photos"][0]["until"] = 4.0
         flines, _ = collage_graph({"collage": flip_spec}, 1280, 720, 25.0, 4.0, 0.5, 1, "cb")
         fgraph = "".join(flines)
         # ... and it opens around each photo's resting tilt (grid's seeded rot),
@@ -1752,8 +1817,6 @@ class CollageTwinTest(unittest.TestCase):
             for exit_mode in (None, "sweep"):
                 spec = _spec("grid", anim, "4:3", 3, 5, hold=3, exit=exit_mode)
                 spec["kenBurns"] = True
-                if exit_mode is None:
-                    for photo in spec["photos"]: photo["until"] = 4.0
                 item = {"collage": spec}
                 norm = normalize_collage(item)
                 dur = collage_duration(norm)
@@ -1769,7 +1832,7 @@ class CollageTwinTest(unittest.TestCase):
                 # where its window now starts: the ladder no longer covers the frames
                 # before the arrival, because nothing of the photo is on screen there
                 t_first = min([a for _w, _h, ws in levels for a, _b in ws] or [lead + 1 / 25])
-                t_last = math.floor((min(lead + dur, cover, lead + exit_start(norm, 0) + exit_fly_length(norm, 0)) - 1 / 25) * 25) / 25
+                t_last = min(lead + dur, cover) - 1 / 25
                 s_first = photo_state(norm, 0, t_first, lead, 16 / 9)["scale"]
                 s_last = photo_state(norm, 0, t_last, lead, 16 / 9)["scale"]
                 w_first, h_first = held_at(levels, t_first)
@@ -1816,7 +1879,7 @@ class CollageTwinTest(unittest.TestCase):
                                      0.5, 1, "cb")[0])
         levels = levels_of(graph, 0)
         w, h, windows = levels[-1]
-        self.assertIsNotNone(windows[-1][1], "the settled level ends before the background hold")
+        self.assertIsNone(windows[-1][1], "the settled level runs to the end")
         norm = normalize_collage({"collage": plain})
         rest = photo_state(norm, 0, collage_duration(norm), 0.5, 16 / 9)
         self.assertAlmostEqual(rest["scale"], 1.0, delta=1e-9)

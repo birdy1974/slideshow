@@ -703,12 +703,35 @@ export type CollageLookEntrance = 'develop' | 'flashIn' | 'colourFlood' | 'hueSw
 /** Every entrance id, reveals included: what the pickers list and what
  *  `normalizeCollage` accepts. */
 export type CollageExit = 'none' | 'sweep' | 'deal' | 'shuffle' | 'fade' | 'reverse'
-export type CollageMotion = 'none' | 'drift' | 'float' | 'orbit' | 'shake' | 'sway' | 'breathe' | 'pulse' | 'beat' | 'move' | 'turn' | 'spin'
+export type CollageMotion = 'none' | 'drift' | 'float' | 'orbit' | 'shake' | 'sway' | 'breathe' | 'pulse' | 'beat' | 'move' | 'turn' | 'spin' | 'zoom'
 /** An animated look: the photo's colour changes over time, on top of whatever
  *  static filter it already has. */
+/** The six clocks an entrance can run on. `linear` is the identity and is never
+ *  written; the twins are `CURVES` in backend/app/collage.py. */
+export type CollageCurve = 'linear' | 'easeIn' | 'easeOut' | 'smooth' | 'back' | 'sineOut'
+export const COLLAGE_CURVES: CollageCurve[] = ['linear', 'easeIn', 'easeOut', 'smooth', 'back', 'sineOut']
+export const COLLAGE_CURVE_LABELS: Record<CollageCurve, string> = {
+  linear: 'Linear', easeIn: 'Ease in', easeOut: 'Ease out',
+  smooth: 'Ease in-out', back: 'Overshoot', sineOut: 'Sine out',
+}
+export const MOVE_DELAY_MAX = 6
+export const MIN_MOVE_FLY = 0.02
+
 export type CollageLookAnim = 'none' | 'toBw' | 'toColor' | 'flicker' | 'invert' | 'hueFlip'
 export type CollageCamera = 'none' | 'pan' | 'zoom' | 'telescope' | 'droste'
 export type CollageShape = '4:3' | 'square' | '3:4' | '16:9' | '9:16' | '3:2' | '2:3' | 'native'
+/** The background sizing choices, as a table so both collage interfaces offer exactly
+ *  the same fits. Lives here rather than in the app root so the second editor can use it
+ *  without importing the app. */
+export const COLLAGE_BG_FITS: { id: CollageBgFit; label: string; hint: string }[] = [
+  { id: 'fill', label: 'Fill', hint: 'Cover the frame, cropping overflow' },
+  { id: 'fit', label: 'Fit', hint: 'Whole picture visible, letterboxed' },
+  { id: 'stretch', label: 'Stretch', hint: 'Stretch to the frame, ignoring aspect' },
+  { id: 'tile', label: 'Tile', hint: 'Repeat the picture across the frame' },
+  { id: 'center', label: 'Center', hint: 'Original size, centred' },
+  { id: 'span', label: 'Span', hint: 'Scale to the frame width, crop top and bottom if needed' },
+]
+
 export type CollageBgFit = 'fill' | 'fit' | 'stretch' | 'tile' | 'center' | 'span'
 export type CollageFrameShape = 'polaroid' | 'none' | 'rect' | 'rounded' | 'circle' | 'oval' | 'heart' | 'star' | 'diamond' | 'hexagon' | 'triangle' | 'octagon' | 'cloud' | 'arch' | 'ticket'
 export type CollageStickers = 'none' | 'tape' | 'pin' | 'mix'
@@ -733,20 +756,20 @@ export const COLLAGE_ANIM_IDS_ALL: CollageAnimation[] = [...COLLAGE_ANIMS_ALL, .
  *  scaling ones are separate because FFmpeg can only hold discrete sizes. */
 /** Motions that only move and turn a photo: a render can follow them per
  *  frame, so they cost nothing but two expression terms. */
-export const COLLAGE_MOTIONS: CollageMotion[] = ['none', 'drift', 'float', 'orbit', 'shake', 'sway', 'breathe', 'pulse', 'beat', 'move', 'turn', 'spin']
+export const COLLAGE_MOTIONS: CollageMotion[] = ['none', 'drift', 'float', 'orbit', 'shake', 'sway', 'breathe', 'pulse', 'beat', 'move', 'turn', 'spin', 'zoom']
 /** Motions that change SIZE. FFmpeg's `scale` freezes its output dimensions at
  *  init, so these ride the size ladder: the ladder samples the twin, quantises
  *  the tail and holds each size for its window. Slower to render, which is why
  *  they are a separate group in the picker. */
-export const COLLAGE_SCALE_MOTIONS: CollageMotion[] = ['breathe', 'pulse', 'beat']
+export const COLLAGE_SCALE_MOTIONS: CollageMotion[] = ['breathe', 'pulse', 'beat', 'zoom']
 export const COLLAGE_LOOK_ANIMS: CollageLookAnim[] = ['none', 'toBw', 'toColor', 'flicker', 'invert', 'hueFlip']
 /** Motions that travel to an end state and hold it, rather than looping. With
  *  a `motionDuration` they finish at that moment; looping motions settle back
  *  to rest instead, because freezing mid-bob looks broken. */
-export const COLLAGE_ONESHOT_MOTIONS: CollageMotion[] = ['move', 'turn', 'spin', 'drift', 'breathe']
+export const COLLAGE_ONESHOT_MOTIONS: CollageMotion[] = ['move', 'turn', 'spin', 'drift', 'breathe', 'zoom']
 /** Motions whose end state the user picks rather than the strength slider: the
  *  editor offers a target handle instead of an amplitude. */
-export const COLLAGE_TARGET_MOTIONS: CollageMotion[] = ['move', 'turn']
+export const COLLAGE_TARGET_MOTIONS: CollageMotion[] = ['move', 'turn', 'zoom']
 /** Amplitudes of the per-photo motions: dx / dy in % of the frame, rot in
  *  degrees, speed in radians per second, decay in 1/s (0 = no decay) and scale
  *  as a fraction of the resting size. Both engines build their numbers from
@@ -766,13 +789,14 @@ export const MOTION: Record<Exclude<CollageMotion, 'none'>, {
   // moveY / turnTo), so their row is all zeros; spin's rot is degrees/second.
   move: { dx: 0, dy: 0, rot: 0, speed: 0, decay: 0, scale: 0 },
   turn: { dx: 0, dy: 0, rot: 0, speed: 0, decay: 0, scale: 0 },
+  zoom: { dx: 0, dy: 0, rot: 0, speed: 0, decay: 0, scale: 0 },
   spin: { dx: 0, dy: 0, rot: 45, speed: 0, decay: 0, scale: 0 },
 }
 /** The turn a motion reaches at full amplitude, in degrees — sprite-canvas
  *  headroom, exactly like an entrance spin. */
 export const MOTION_SPIN: Record<Exclude<CollageMotion, 'none'>, number> = {
   drift: 0, float: 1.2, orbit: 0, shake: 1.8, sway: 1.5, breathe: 0, pulse: 0, beat: 0,
-  move: 0, turn: 180, spin: 180,
+  move: 0, turn: 180, spin: 180, zoom: 0,
 }
 /** Amplitudes of the animated looks: how far the colour travels (saturation
  *  multiplier or brightness multiplier) and how fast it dies out. */
@@ -798,6 +822,23 @@ export const MOTION_DURATION_MIN = 0.3
 export const MOTION_DURATION_MAX = 12
 /** How far a `move` target may travel, in % of the frame, and how far a `turn`
  *  target may rotate, in degrees. Both clamp, neither fold. */
+// How far a `zoom` motion may take the photo, and the fix point's own bounds. A
+// destination of 1.0 and an anchor at 50 mean "nothing chosen" and are never written.
+// How far an authored finish state may reach. A destination is an offset from the generated
+// one, so these are bounds on the offset, and 0 (a zoom of 1) means "nobody wrote anything".
+export const END_RANGE = 60
+export const END_ZOOM_MIN = 0.3
+export const END_ZOOM_MAX = 3
+export const END_ROT_MAX = 180
+export const END_FIELDS = [
+  ['endX', 'dx', -END_RANGE, END_RANGE, 0],
+  ['endY', 'dy', -END_RANGE, END_RANGE, 0],
+  ['endZoom', 'zoom', END_ZOOM_MIN, END_ZOOM_MAX, 1],
+  ['endRotate', 'rot', -END_ROT_MAX, END_ROT_MAX, 0],
+] as const
+export const ZOOM_RANGE_MIN = 0.4
+export const ZOOM_RANGE_MAX = 2.6
+export const FOCUS_DEFAULT = 50
 export const MOVE_RANGE = 60
 export const TURN_RANGE = 180
 /** Seconds of negative an `invert` look lasts on a photo that has no entrance
@@ -846,11 +887,48 @@ export interface CollagePhoto extends CollagePhotoLook {
    *  time is exact — it is never snapped to a beat, because a number someone
    *  typed is not a guess that needs rescuing. */
   at?: number
+  /** When this photo's entrance is FINISHED, same clock. Written by the timing bar's
+   *  inner-left edge; missing = the animation and its speed own the length. With one,
+   *  the entrance is stretched or squeezed to fill `land - photoStart` — the four
+   *  boundaries `at → land → leave → until` are the whole story of a photo's window, and
+   *  they are what a bar that means "exactly what the MP4 does" has to draw. */
+  land?: number
+  /** When this photo's departure BEGINS, same clock. Written by the timing bar's
+   *  inner-right edge; missing = the hold's end plus the exit schedule's offset. With one
+   *  and an `until`, the span between them is the fly, so the two edges set the departure
+   *  and its length independently. Mirrors `leave` in backend/app/collage.py. */
+  leave?: number
   /** The instant this photo is fully gone, same clock. Written by the lane's
    *  right edge, so it is the END of the departure, not its start: what the edge
    *  of a block means to the hand dragging it. With no exit chosen it is a cut
    *  (the photo stops being composited); with one, the fly is read back from it. */
   until?: number
+  /** How see-through this photo is, 0.05–1. Missing = 1 (the picture, not a watermark).
+   *  One number the layer slider writes, the stage multiplies `alpha` by, and the render
+   *  multiplies the sprite's alpha by. */
+  opacity?: number
+  /** Mirror the picture itself, not its mat: the frame, the shadow and the shape mask stay
+   *  upright around it. Two flags, because a flop and a flip are different requests. */
+  flipH?: boolean
+  flipV?: boolean
+  /** Switched off: the photo keeps its slot, its order and its timing, and nothing of it is
+   *  composited. This is the bar's eye button and the solo, and the reason the slide does
+   *  not stay open for a photo nobody can see. */
+  hidden?: boolean
+  /** Editor state: no group edit moves, sizes, rotates or reorders a locked photo. Kept on
+   *  save like `animLock`, read by the popup and never by the render. */
+  locked?: boolean
+  /** The three pile-wide effects, asked of this photo alone. Tri-state: absent inherits the
+   *  pile, `true` forces it on, `false` forces it off — which is the only way "no Ken Burns
+   *  on this one" can survive a save. Twins of `photo_depth()` / `photo_ken_burns()` /
+   *  `photo_sway()` in backend/app/collage.py. */
+  depth?: boolean
+  kenBurns?: boolean
+  sway?: boolean
+  /** One line of text that belongs to this photo and rides its window: it arrives with the
+   *  entrance, tilts with the resting angle, dims with the opacity and leaves with the exit.
+   *  A string is accepted as shorthand for `{ text }`. */
+  caption?: CollageCaption | string
   /** Mat size multiplier for this photo (1 = the layout's default width,
    *  0.5 = half, 3 = 300%). Missing = 1. */
   size?: number
@@ -910,7 +988,32 @@ export interface CollagePhoto extends CollagePhotoLook {
   turnTo?: number
   /** An animated look: this photo's colour changes over time, on top of the
    *  static filter it already has. */
-  lookAnim?: CollageLookAnim
+  lookAnim?: CollageLookAnim,
+  /** The size a `zoom` motion ends at, 1 = the size it rests at. The authored half of a
+   *  pan-and-zoom; `fx` / `fy` decide which point of the mat stays put while it grows. */
+  zoomTo?: number
+  /** Where the photo is authored to end up, as an offset from where the cascade would have
+   *  left it: % of the frame, a multiplier of its resting size, degrees from its resting tilt.
+   *  The exception to the generator, and only for the end of the path — the start stays ours. */
+  endX?: number
+  endY?: number
+  endZoom?: number
+  endRotate?: number
+  /** The fix point, percent of the mat. The point that does NOT move while the photo
+   *  scales: zoom about a face and the face holds its place while the frame slides away
+   *  from it. 50/50 — the centre, what every project means — is never written. */
+  fx?: number
+  fy?: number
+  /** Which clock the arrival runs on — the same move, sampled on a different
+   *  curve. It warps the progress every channel reads, so the offsets, the tilt,
+   *  the size ladder and a mask sweep cannot separate. Missing / `linear` = the
+   *  machine's own shape, which is what every project saved before this means. */
+  curve?: CollageCurve
+  /** Seconds of standing still at the front and the back of the arrival window.
+   *  Taken OUT of the window, never added to it: the slide's length is decided by
+   *  `until` and the transition handle, not by how someone eased a start. */
+  moveIn?: number
+  moveEnd?: number
 }
 
 export interface CollageSpec {
@@ -984,6 +1087,9 @@ export interface CollageSpec {
   gap?: number
   /** Slow pan/zoom inside each photo after it lands (Apple Memories). */
   kenBurns?: boolean
+  /** The style every photo without its own caption inherits: same shape, and a bare string
+   *  is allowed. Mirrors `spec["caption"]` in the backend's validator. */
+  caption?: CollageCaption | string
   /** Gentle idle sway after landing (corkboard). */
   sway?: boolean
   /** Corner decorations: washi tape, a pin, or a mix. Missing = none. */
@@ -1938,17 +2044,101 @@ export function collageShuffle (spec: CollageSpec, count: number, opts: CollageS
   return { anims: chosen, seed }
 }
 
+/** The shortest entrance either engine will run, and the narrowest window the timing
+ *  bar offers — the same 0.12 the lane calls `MIN_WINDOW`, kept as its own constant here
+ *  because the engine must not depend on the editor's file. `MIN_ENTRANCE_WINDOW` in
+ *  backend/app/collage.py. */
+export const MIN_ENTRANCE_WINDOW = 0.12
+
 export function entranceLength (spec: CollageSpec, i: number): number {
+  // An authored `land` outranks the speed: the bar says when the photo is finished
+  // arriving and the animation fills that span. Floored so a window dragged shut still
+  // gives the curves something to run instead of arriving before they start.
+  const start = photoStart(spec, i, 0)
+  const land = photoLand(spec, i)
+  if (land !== undefined && land > start) return Math.max(MIN_ENTRANCE_WINDOW, land - start)
   return (ENTRANCE_LENGTH[resolveAnim(photoAnim(spec, i))] ?? 0) / animSpeed(spec, i)
 }
 
-/** …and the same for the alpha ramp, so the fade keeps pace with the motion. */
+/** …and the same for the alpha ramp, so the fade keeps pace with the motion.
+ *  Stretched with the window when an authored `land` outranks the speed, so the picture is
+ *  fully opaque at the instant the bar says it has finished arriving. Identical without a
+ *  `land`, because then the window and the animation's own length are the same number.
+ *  Mirrors `entrance_fade()` in backend/app/collage.py. */
 export function entranceFade (spec: CollageSpec, i: number): number {
-  return (ENTRANCE_FADE[resolveAnim(photoAnim(spec, i))] ?? 0) / animSpeed(spec, i)
+  const spd = animSpeed(spec, i)
+  const own = (ENTRANCE_LENGTH[resolveAnim(photoAnim(spec, i))] ?? 0) / spd
+  const base = (ENTRANCE_FADE[resolveAnim(photoAnim(spec, i))] ?? 0) / spd
+  if (!(own > 0) || !(base > 0)) return base
+  const window = entranceLength(spec, i)
+  return Math.min(window, base * (window / own))
 }
 
 // ---------------------------------------------------------------------------
-// Exits - how the photos leave before the background hold
+// The shape of an arrival: which curve it runs on, and where it stands still
+// ---------------------------------------------------------------------------
+// A curve does not choose a different move, it chooses a different clock for the
+// move the photo already has — so the warp is applied to the progress every
+// channel is read at, and the offsets, the rotation, the size ladder the render
+// samples and a reveal's sweep cannot drift apart. Twins of the same names in
+// backend/app/collage.py; tests/test_collage_motion_curve.py compares them.
+export function cleanCurve (raw: unknown): CollageCurve | undefined {
+  return COLLAGE_CURVES.includes(raw as CollageCurve) && raw !== 'linear' ? raw as CollageCurve : undefined
+}
+
+export function photoCurve (spec: CollageSpec, i: number): CollageCurve {
+  return cleanCurve(spec.photos[i]?.curve) ?? 'linear'
+}
+
+function secondsOf (raw: unknown): number {
+  const v = typeof raw === 'number' && Number.isFinite(raw) ? raw : 0
+  return Math.max(0, Math.min(MOVE_DELAY_MAX, v))
+}
+
+/** The dead seconds this photo spends standing still at each end of its arrival. */
+export function moveDelays (spec: CollageSpec, i: number): [number, number] {
+  const p = spec.photos[i]
+  return [secondsOf(p?.moveIn), secondsOf(p?.moveEnd)]
+}
+
+/** Where the fly actually happens, given the window: an offset and a length. The
+ *  delays are taken out of the window, never added to it, and a photo whose delays
+ *  eat it keeps `MIN_MOVE_FLY` so it still arrives. */
+export function moveSpan (spec: CollageSpec, i: number, ent: number): [number, number] {
+  const window = ent > 0 ? ent : 0
+  const [headIn, tailIn] = moveDelays(spec, i)
+  const budget = Math.max(0, window - MIN_MOVE_FLY)
+  const head = Math.min(headIn, budget)
+  const tail = Math.min(tailIn, budget - head)
+  return [head, Math.max(MIN_MOVE_FLY, window - head - tail)]
+}
+
+/** `q` on the clock named by `kind`. 0 at 0, 1 at 1, and `back` overshoots on the
+ *  way, which is the whole point of choosing it. */
+export function curveWarp (kind: CollageCurve, q: number): number {
+  if (kind === 'easeIn') return q * q
+  if (kind === 'easeOut') return q * (2 - q)
+  if (kind === 'smooth') return q * q * (3 - 2 * q)
+  if (kind === 'back') return 1 + 2.70158 * Math.pow(q - 1, 3) + 1.70158 * Math.pow(q - 1, 2)
+  if (kind === 'sineOut') return Math.sin(Math.PI / 2 * q)
+  return q
+}
+
+/** How far through its arrival photo i is at `ti`, on its own curve. The single
+ *  place both ends read an entrance's progress from. */
+export function entranceProgress (spec: CollageSpec, i: number, ti: number, t0: number, ent: number): number {
+  const [head, fly] = moveSpan(spec, i, ent)
+  return curveWarp(photoCurve(spec, i), clamp01((ti - t0 - head) / fly))
+}
+
+/** The offset a pendulum's clock starts at: `swing` shares the delays but its
+ *  motion is a physical clock, not a progress, so no curve warps it. */
+export function entranceClock (spec: CollageSpec, i: number, t0: number, ent: number): number {
+  return t0 + moveSpan(spec, i, ent)[0]
+}
+
+// ---------------------------------------------------------------------------
+// Exits - how the photos leave after the hold
 // ---------------------------------------------------------------------------
 
 /** How long one photo's exit fly takes. */
@@ -2044,7 +2234,16 @@ export function exitSpeed (spec: CollageSpec): number {
  *  keeps its own length, so nothing about an existing slide changes. */
 export function exitFlyLength (spec: CollageSpec, i?: number): number {
   const raw = exitChoice(spec, i)
+  // With no departure animation the stop is a cut, and an authored `leave` is where the
+  // cut happens: no fly, no fade, the window simply closes.
   if (raw === 'none') return 0
+  if (i !== undefined) {
+    const leave = photoLeave(spec, i)
+    const until = photoUntil(spec, i)
+    // Both inner and outer edge authored: the span between them IS the fly, read straight
+    // off the two numbers the bar shows.
+    if (leave !== undefined && until !== undefined && until > leave) return Math.max(0, until - leave)
+  }
   const base = (EXIT_LENGTH as Record<string, number>)[raw]
     ?? (ENTRANCE_LENGTH as Record<string, number>)[resolveAnim(raw)] ?? 0
   return base / exitSpeed(spec)
@@ -2138,75 +2337,268 @@ export function photoUntil (spec: CollageSpec, i: number): number | undefined {
   return Number.isFinite(v) && v > 0 ? v : undefined
 }
 
-/** When photo i starts leaving — the single place that answer is kept, in both
- *  engines. Normally the last landing moved by the photo's own exit offset;
- *  an authored `until` wins, read back over the fly so the number in the lane and
- *  the number in the graph describe the same event from the same end, and never
- *  in front of the photo's own arrival (that would ask the curves to run
- *  backwards). */
-export function exitStart (spec: CollageSpec, i: number, leadIn = 0): number {
-  const until = photoUntil(spec, i)
-  if (until !== undefined) {
-    const floor = photoStart(spec, i, leadIn) + entranceLength(spec, i)
-    return Math.max(floor, leadIn + until - exitFlyLength(spec, i))
+/** Photo i's authored "entrance finished" instant — mirrors `photo_land()`. */
+export function photoLand (spec: CollageSpec, i: number): number | undefined {
+  const value = spec.photos?.[i]?.land
+  const v = typeof value === 'number' ? value : Number(value)
+  return Number.isFinite(v) && v > 0 ? v : undefined
+}
+
+export const OPACITY_MIN = 0.05
+export const OPACITY_MAX = 1
+
+function photoField (spec: CollageSpec, i: number, key: keyof CollagePhoto): unknown {
+  const p = spec.photos?.[i] as unknown as Record<string, unknown> | undefined
+  return p ? p[key] : undefined
+}
+
+/** How see-through photo i is, 0.05–1. Missing, junk or a boolean is 1: the photo is the
+ *  picture, not a watermark. Mirrors `photo_opacity()` in backend/app/collage.py. */
+export function photoOpacity (spec: CollageSpec, i: number): number {
+  const raw = photoField(spec, i, 'opacity')
+  if (raw === undefined || raw === null || typeof raw === 'boolean') return 1
+  const v = Number(raw)
+  if (!Number.isFinite(v)) return 1
+  return Math.max(OPACITY_MIN, Math.min(OPACITY_MAX, v))
+}
+
+/** (horizontal, vertical) mirror of photo i — two independent flags, because a flop and a
+ *  flip mean different things to the person asking and `scaleX: -1` carries only one. */
+export function photoMirror (spec: CollageSpec, i: number): [boolean, boolean] {
+  return [photoField(spec, i, 'flipH') === true, photoField(spec, i, 'flipV') === true]
+}
+
+/** Is photo i switched off? Its slot, order and timing stay; nothing of it is composited,
+ *  and it does not hold the slide open. */
+export function photoHidden (spec: CollageSpec, i: number): boolean {
+  return photoField(spec, i, 'hidden') === true
+}
+
+/** Editor state: a locked photo takes no group edit. The render never reads it, but — like
+ *  `animLock` — it has to survive the save or the lock silently unlocks on reopen. */
+export function photoLocked (spec: CollageSpec, i: number): boolean {
+  return photoField(spec, i, 'locked') === true
+}
+
+/** The one question the timing maths asks about `hidden`: does this photo count? */
+export function photoVisible (spec: CollageSpec, i: number): boolean {
+  return !photoHidden(spec, i)
+}
+
+/** The three effects the popup offers for the pile, now askable of one photo: its own
+ *  boolean wins, the pile's flag is what a photo without an opinion inherits. Mirrors
+ *  `photo_switch()` in the backend, including the tri-state — an explicit `false` is a
+ *  decision, not a default, so the normaliser keeps it. */
+export type PhotoSwitchKey = 'depth' | 'kenBurns' | 'sway'
+
+export function photoSwitch (spec: CollageSpec, i: number, key: PhotoSwitchKey): boolean {
+  const own = photoField(spec, i, key)
+  if (typeof own === 'boolean') return own
+  return (spec as unknown as Record<string, unknown>)[key] === true
+}
+
+/** What photo i itself says about one of the three, before the pile is consulted:
+ *  `true`, `false`, or `undefined` for "inherit". An editor needs the difference — a switch
+ *  drawn from `photoSwitch()` cannot tell "the pile says yes" from "this photo says yes", and
+ *  the only way back to inheriting is to see that it is not saying anything at all. */
+export function photoSwitchState (spec: CollageSpec, i: number, key: PhotoSwitchKey): boolean | undefined {
+  const own = photoField(spec, i, key)
+  return typeof own === 'boolean' ? own : undefined
+}
+
+/** Does photo i get pushed back as later photos land? (Twin of `photo_depth()`.) */
+export function photoDepth (spec: CollageSpec, i: number): boolean {
+  return photoSwitch(spec, i, 'depth')
+}
+
+/** Does photo i keep growing after it lands? (Twin of `photo_ken_burns()`.) */
+export function photoKenBurns (spec: CollageSpec, i: number): boolean {
+  return photoSwitch(spec, i, 'kenBurns')
+}
+
+/** Does photo i idle-turn after landing? (Twin of `photo_sway()`.) */
+export function photoSway (spec: CollageSpec, i: number): boolean {
+  return photoSwitch(spec, i, 'sway')
+}
+
+// ---------------------------------------------------------------------------
+// Per-photo captions. The pile's own `spec.caption` is the style every photo without one
+// inherits, so "apply to all" stays one number instead of twelve copies. Twin of
+// `clean_caption()` / `photo_caption()` / `caption_filter()` in backend/app/collage.py —
+// the same five numbers decide where the line sits in both engines.
+// ---------------------------------------------------------------------------
+
+export interface CollageCaption {
+  text: string
+  /** Font size as a fraction of the mat's width, 0.02–0.16. */
+  size?: number
+  color?: string
+  style?: 'plain' | 'outline' | 'band'
+  align?: 'left' | 'center' | 'right'
+  /** Caption family; absent means the slide's own font. */
+  font?: string
+}
+
+export const CAPTION_SIZE_MIN = 0.02
+export const CAPTION_SIZE_MAX = 0.16
+export const CAPTION_TEXT_MAX = 120
+export const CAPTION_DEFAULTS = { size: 0.055, color: '#2f322c', style: 'plain', align: 'center' } as const
+
+/** The family a caption falls back to when neither it nor the slide names one — the same
+ *  string as `CAPTION_FONT_FALLBACK` in backend/app/collage.py. */
+export const CAPTION_FALLBACK_FONT = 'Montserrat'
+
+/** Which family a caption is drawn in: its own, the slide's, then the app's default. The
+ *  preview feeds this to `fontStack()` and the render to `caption_fontfile()` in the same
+ *  order, so the name the font picker shows is the name the MP4 opens a file for. */
+export function captionFontFamily (capFont?: string | null, itemFont?: string, defaultsFont?: string): string {
+  for (const candidate of [capFont, itemFont, defaultsFont, CAPTION_FALLBACK_FONT]) {
+    const name = typeof candidate === 'string' ? candidate.trim() : ''
+    if (name) return name
   }
+  return CAPTION_FALLBACK_FONT
+}
+
+const HEX_COLOR = /^#([0-9a-fA-F]{6})$/
+
+/** A usable caption from whatever the editor sent, or null for "no caption". Mirrors
+ *  `clean_caption()`: a bare string is a note typed straight onto the photo, and an empty
+ *  text is no caption at all — clearing the field clears the mat. */
+/** The look half of a caption, every default left unwritten. The pile's `caption` is this and
+ *  nothing else: a style the captioned photos share, never a sentence printed on all of them. */
+export function cleanCaptionStyle (raw: unknown): Partial<CollageCaption> {
+  const src = (raw && typeof raw === 'object') ? raw as Record<string, unknown> : null
+  const out: Partial<CollageCaption> = {}
+  if (!src) return out
+  const size = typeof src.size === 'number' ? src.size : Number(src.size)
+  if (typeof src.size !== 'boolean' && src.size !== undefined && src.size !== null && src.size !== '' && Number.isFinite(size)) {
+    const clamped = Math.round(Math.max(CAPTION_SIZE_MIN, Math.min(CAPTION_SIZE_MAX, size)) * 10000) / 10000
+    if (clamped !== CAPTION_DEFAULTS.size) out.size = clamped
+  }
+  const color = typeof src.color === 'string' ? src.color.trim() : ''
+  if (HEX_COLOR.test(color) && color.toLowerCase() !== CAPTION_DEFAULTS.color) out.color = color.toLowerCase() as CollageCaption['color']
+  if (src.style === 'outline' || src.style === 'band') out.style = src.style
+  if (src.align === 'left' || src.align === 'right') out.align = src.align
+  const font = typeof src.font === 'string' ? src.font.trim() : ''
+  if (font) out.font = font.slice(0, 64)
+  return out
+}
+
+export function cleanCaption (raw: unknown): CollageCaption | null {
+  const value = typeof raw === 'string' ? { text: raw } : raw
+  if (!value || typeof value !== 'object') return null
+  const src = value as Record<string, unknown>
+  const text = String(src.text ?? '').split(/\s+/).filter(Boolean).join(' ').slice(0, CAPTION_TEXT_MAX)
+  if (!text) return null
+  const out: CollageCaption = { text, ...cleanCaptionStyle(src) }
+  const size = typeof src.size === 'number' ? src.size : Number(src.size)
+  // Whatever was chosen is kept, including a choice equal to the default: 'plain' on one
+  // photo is an answer to the pile's 'band'. (Mirrors clean_caption_style().)
+  if (Number.isFinite(size) && typeof src.size !== 'boolean' && src.size !== undefined && src.size !== null && src.size !== '') {
+    out.size = Math.round(Math.max(CAPTION_SIZE_MIN, Math.min(CAPTION_SIZE_MAX, size)) * 10000) / 10000
+  }
+  const color = typeof src.color === 'string' ? src.color.trim() : ''
+  if (HEX_COLOR.test(color)) out.color = color.toLowerCase() as CollageCaption['color']
+  if (src.style === 'outline' || src.style === 'band') out.style = src.style
+  if (src.align === 'left' || src.align === 'right') out.align = src.align
+  const font = typeof src.font === 'string' ? src.font.trim() : ''
+  if (font) out.font = font.slice(0, 64)
+  return out
+}
+
+/** A caption with every default filled in — the shape both engines place from. */
+export type CollageCaptionFull = CollageCaption & {
+  size: number
+  color: string
+  style: 'plain' | 'outline' | 'band'
+  align: 'left' | 'center' | 'right'
+}
+
+/** Photo i's caption with its defaults filled in, or null when it has nothing to say. */
+export function photoCaption (spec: CollageSpec, i: number): CollageCaptionFull | null {
+  const own = cleanCaption(photoField(spec, i, 'caption'))
+  if (own === null) return null
+  // The pile's caption is a style, never a sentence: `text` is dropped so a line written for
+  // the collage cannot silently print itself on every photo.
+  return { ...CAPTION_DEFAULTS, ...cleanCaptionStyle(spec.caption), ...own } as CollageCaptionFull
+}
+
+/** Where the caption line goes on a mat, in the mat's own pixels: both engines call this
+ *  the same function of the same four numbers (`mat_w`, `mat_h`, `photo_h`, `border`,
+ *  `bottom`), which is what lets the preview's `<span>` and the render's `drawtext` agree.
+ *  The band under a polaroid mat belongs to the caption; a frame with no room puts the line
+ *  inside the picture's lower edge instead. */
+export function captionLayout (cap: CollageCaption, matW: number, matH: number, photoH: number, border: number, bottom: number) {
+  // Math.round, which is what the backend's floor(x + 0.5) does — half up, both engines
+  const size = Math.max(6, Math.min(Math.max(matW, matH), Math.floor((cap.size ?? CAPTION_DEFAULTS.size) * matW + 0.5)))
+  const pad = Math.max(2, Math.round(border * 0.6))
+  const band = bottom - size
+  const y = band >= size * 0.9
+    ? Math.max(0, Math.round(photoH + border + band / 2 - size / 2))
+    : Math.max(0, matH - Math.round(size) - Math.max(3, Math.round(matH * 0.02)))
+  return { size, pad, y, align: cap.align ?? CAPTION_DEFAULTS.align, left: pad, bottomOffset: matH - y }
+}
+
+/** Photo i's authored "departure begins" instant — mirrors `photo_leave()`. */
+export function photoLeave (spec: CollageSpec, i: number): number | undefined {
+  const value = spec.photos?.[i]?.leave
+  const v = typeof value === 'number' ? value : Number(value)
+  return Number.isFinite(v) && v > 0 ? v : undefined
+}
+
+/** When photo i starts leaving — the single place that answer is kept, in both
+ *  engines. An authored `leave` is the first word; then an authored `until`, read
+ *  back over the fly; otherwise the end of the hold moved by the photo's own exit
+ *  offset. Never in front of the photo's own arrival (that would ask the curves to
+ *  run backwards). */
+export function exitStart (spec: CollageSpec, i: number, leadIn = 0): number {
+  const floor = photoStart(spec, i, leadIn) + entranceLength(spec, i)
+  const leave = photoLeave(spec, i)
+  if (leave !== undefined) return Math.max(floor, leadIn + leave)
+  const until = photoUntil(spec, i)
+  if (until !== undefined) return Math.max(floor, leadIn + until - exitFlyLength(spec, i))
   return leadIn + baseDuration(spec) + exitOffset(spec, i)
 }
 
-/** Total seconds the exit adds to the slide: when the last photo to leave is
- *  gone — its own offset plus its own fly. */
-export function exitTotal (spec: CollageSpec): number {
-  const n = spec.photos?.length ?? 0
-  if (!n) return 0
-  let worst = 0
-  for (let i = 0; i < n; i++) {
-    if (exitMode(spec, i) === 'none') continue
-    worst = Math.max(worst, exitOffset(spec, i) + exitFlyLength(spec, i))
-  }
-  return worst
+/** When photo i is fully gone — one answer for the bar's right edge, the render's
+ *  overlay window and the slide's own length. Mirrors `window_end()`. */
+export function windowEnd (spec: CollageSpec, i: number, leadIn = 0): number {
+  return exitStart(spec, i, leadIn) + exitFlyLength(spec, i)
 }
 
-const round2 = (v: number) => Math.round(v * 100) / 100
-
-/** Start of the automatic exit schedule: all entrances have finished. */
-export function baseDuration (spec: CollageSpec): number {
-  const photos = spec.photos ?? []
-  if (!photos.length) return 0
-  return round2(Math.max(...photos.map((_, i) => photoStart(spec, i, 0) + entranceLength(spec, i))))
+/** The four boundaries of photo i's window on the slide's own clock, which is what a
+ *  timing bar draws. `baseDuration`/`exitTotal` never see these as a group, so a bar
+ *  built from those two disagrees with a bar built from this. Mirrors `photo_window()`.
+ *
+ *  `photoEdges` and not `photoWindow`, because `photoWindow` is the narrower question the timing lane
+ *  asks — the two boundaries a write has to freeze — and that name is #97's, shared by both engines. */
+export function photoEdges (spec: CollageSpec, i: number, leadIn = 0): { start: number, land: number, leave: number, gone: number } {
+  const start = photoStart(spec, i, leadIn)
+  const ent = entranceLength(spec, i)
+  return { start, land: start + ent, leave: exitStart(spec, i, leadIn), gone: windowEnd(spec, i, leadIn) }
 }
 
-/** The background hold starts after the last actual departure, not before exits.
- *  An authored end is already an absolute time: do not add the automatic exit
- *  allowance to it a second time. A photo with no exit is cut at the last
- *  departure (or its pinned stop). */
-export function collageExitEnd (spec: CollageSpec): number {
-  const photos = spec.photos ?? []
-  if (!photos.length) return 0
-  let end = baseDuration(spec)
-  for (let i = 0; i < photos.length; i++) {
-    if (exitMode(spec, i) !== 'none' || photoUntil(spec, i) !== undefined) {
-      end = Math.max(end, exitStart(spec, i, 0) + exitFlyLength(spec, i))
-    }
-  }
-  return end
+/** The photo's visible window as the render clips it — the pair the timing lane draws, and the
+ *  pair a lane write has to freeze. `to` is `windowEnd`, so a photo that was never told to leave
+ *  ends at the end of the slide: the hold is time the last photo is *still on screen*, not a
+ *  background pause after it. The floor is the lane's own `MIN_WINDOW`, which this module keeps as
+ *  `MIN_ENTRANCE_WINDOW` because it imports nothing (see that constant). Replaces the copy the
+ *  lane used to keep, so the bar and the writer cannot disagree about what is on screen. */
+export function photoWindow (spec: CollageSpec, i: number, leadIn = 0): { from: number, to: number } {
+  const from = photoStart(spec, i, leadIn)
+  const to = windowEnd(spec, i, leadIn)
+  return { from, to: Math.max(to, from + MIN_ENTRANCE_WINDOW) }
 }
 
-export function collageDuration (spec: CollageSpec): number {
-  if (!spec.photos?.length) return 0
-  const h = Number(spec.hold)
-  const hold = Number.isFinite(h) ? Math.max(0, Math.min(120, h)) : 2
-  return round2(Math.max(0.2, collageExitEnd(spec) + hold))
-}
-
-/** Visible timing window, shared by the lane and its write operation. */
-export function photoWindow (spec: CollageSpec, i: number): { from: number; to: number } {
-  const from = photoStart(spec, i)
-  const to = exitMode(spec, i) === 'none' && photoUntil(spec, i) === undefined
-    ? collageExitEnd(spec) : exitStart(spec, i) + exitFlyLength(spec, i)
-  return { from, to: Math.max(to, from + 0.12) }
-}
-
-/** Freeze currently displayed windows before a timing write changes the schedule. */
+/** Write one photo's lane edge without moving anybody else's.
+ *
+ *  The schedule is shared: `exitStart` of a photo with nothing authored reads `baseDuration`, which
+ *  is the whole pile's last landing plus the hold. So writing one row's `until` re-answers every
+ *  other row — a drag meant to shorten one photo slid its neighbours along with it. Freezing the
+ *  windows that are actually on screen, in the same write, is what makes the lane mean "this photo
+ *  only". A group drag arrives as one write per row, which is exactly why the write must not be
+ *  expanded over the selection. Nothing to mirror in `backend/app/collage.py`: the render only reads
+ *  what is stored, so this is a writer's decision and not a second copy of a rule. */
 export function writePhotoWindow (spec: CollageSpec, index: number, lane: 'at' | 'until', value: string): CollagePhoto[] {
   return (spec.photos ?? []).map((p, i) => {
     const next = { ...p }
@@ -2222,6 +2614,92 @@ export function writePhotoWindow (spec: CollageSpec, index: number, lane: 'at' |
     }
     return next
   })
+}
+
+/** The instant the frame is empty of photos. Mirrors `last_photo_gone()`. */
+export function lastPhotoGone (spec: CollageSpec, leadIn = 0): number {
+  const n = spec.photos?.length ?? 0
+  if (!n) return 0
+  let last = 0
+  for (let i = 0; i < n; i++) {
+    // A switched-off photo is not on screen, so it cannot be the reason the slide is still
+    // running; all photos off is 0.0 and the hold in front of it is the slide.
+    if (photoHidden(spec, i)) continue
+    last = Math.max(last, windowEnd(spec, i, leadIn))
+  }
+  return last
+}
+
+/** The nearest instant the MP4 can actually show at `fps`. A time between two frames is
+ *  not a choice but a surprise: the browser changes on the number, FFmpeg on the frame.
+ *  Mirrors `quantise_seconds()`. */
+export function quantiseSeconds (value: number, fps: number): number {
+  const rate = Number.isFinite(fps) && fps > 0 ? fps : 25
+  return Math.floor(Math.max(0, value) * rate + 0.5) / rate
+}
+
+/** Total seconds the exit adds to the slide: when the last photo to leave is
+ *  gone — its own offset plus its own fly. */
+export function exitTotal (spec: CollageSpec): number {
+  const n = spec.photos?.length ?? 0
+  if (!n) return 0
+  let worst = 0
+  for (let i = 0; i < n; i++) {
+    if (exitMode(spec, i) === 'none' || photoHidden(spec, i)) continue
+    worst = Math.max(worst, exitOffset(spec, i) + exitFlyLength(spec, i))
+  }
+  return worst
+}
+
+const round2 = (v: number) => Math.round(v * 100) / 100
+
+/** The slide duration before any exit: the last photo's start + its
+ *  entrance + the hold after it ('none' photos are all on screen from the
+ *  first frame, so just the hold). 0 for an empty collage. */
+export function baseDuration (spec: CollageSpec): number {
+  const photos = spec.photos ?? []
+  if (!photos.length) return 0
+  const h = Number(spec.hold)
+  const hold = Number.isFinite(h) ? Math.max(0, Math.min(120, h)) : 2
+  // With per-photo entrances the slide has to stay up until the LAST photo
+  // has finished arriving — which is not necessarily the last one to start.
+  // A collage whose photos all just appear is on screen from frame one, so it
+  // is only the hold (the stagger delays are not waiting time then).
+  let last = 0
+  let animated = false
+  for (let i = 0; i < photos.length; i++) {
+    if (photoHidden(spec, i)) continue  // not on screen to wait for
+    const anim = photoAnim(spec, i)
+    if (anim !== 'none') animated = true
+    last = Math.max(last, photoStart(spec, i, 0) + entranceLength(spec, i))
+  }
+  let base = animated ? last + hold : hold
+  // …and a photo authored to *leave* later than the pile drags the slide with it,
+  // or its own stop would be cut off by the end of the frame. Only authored
+  // departures are consulted, so this cannot recurse: exitStart() reads
+  // baseDuration() only for a photo that has no `until` of its own.
+  for (let i = 0; i < photos.length; i++) {
+    // …and a hidden photo's authored stop is not a stop: it is not on screen to hold.
+    if (photoHidden(spec, i)) continue
+    if (photoUntil(spec, i) !== undefined) {
+      base = Math.max(base, exitStart(spec, i, 0) + exitFlyLength(spec, i))
+    }
+  }
+  return round2(base)
+}
+
+/** The slide duration implied by the photo timings: the moment the last photo is gone,
+ *  and nothing after it. This is what the editor writes into the slide.
+ *
+ *  Equal to `baseDuration + exitTotal` for every collage with no authored times — the
+ *  schedule's tail is by construction the last window to close, and a photo that stays on
+ *  ends exactly at `baseDuration` — and shorter than that reserve the moment an authored
+ *  stop lands inside it. Reserving a tail nobody is using is the "the collage is only
+ *  ending after some seconds" report. */
+export function collageDuration (spec: CollageSpec): number {
+  const photos = spec.photos ?? []
+  if (!photos.length) return 0
+  return round2(lastPhotoGone(spec))
 }
 
 /** Background blur: one CSS blur() radius in px on the 1920-wide stage (the
@@ -2244,62 +2722,62 @@ function entranceState (spec: CollageSpec, i: number, anim: string, t0: number, 
                         fade: number, spd: number, ti: number, push: number): PhotoState {
   let st: PhotoState
     if (anim === 'drop') {
-      const q = clamp01((ti - t0) / ent)
+      const q = entranceProgress(spec, i, ti, t0, ent)
       const settle = Math.pow(1 - q, 3)          // 1 → 0, outCubic
       st = { dx: 0, dy: -26 * settle, rot: -7 * settle, scale: 1 - DEPTH.scale * push, scaleX: 1, alpha: clamp01((ti - t0) / fade), dim: DEPTH.dim * push }
     } else if (anim === 'pop') {
-      const q = clamp01((ti - t0) / ent)
+      const q = entranceProgress(spec, i, ti, t0, ent)
       const back = 1 + 2.70158 * Math.pow(q - 1, 3) + 1.70158 * Math.pow(q - 1, 2)
       st = { dx: 0, dy: 0, rot: 0, scale: (0.55 + 0.45 * back) * (1 - DEPTH.scale * push), scaleX: 1, alpha: clamp01((ti - t0) / fade), dim: DEPTH.dim * push }
     } else if (anim === 'flip') {
       // A card flipping open around its vertical axis: edge-on (4 % width)
       // with an outBack overshoot, straightening as it settles.
-      const q = clamp01((ti - t0) / ent)
+      const q = entranceProgress(spec, i, ti, t0, ent)
       const back = 1 + 2.70158 * Math.pow(q - 1, 3) + 1.70158 * Math.pow(q - 1, 2)
       st = { dx: 0, dy: 0, rot: -4 * (1 - q), scale: 1 - DEPTH.scale * push, scaleX: Math.max(0.04, 0.04 + 0.96 * back), alpha: clamp01((ti - t0) / fade), dim: DEPTH.dim * push }
     } else if (anim === 'swing') {
       // The pendulum is the one entrance measured in raw seconds — its decay and
       // period are physical, not a curve over a window — so speed compresses the
       // clock it runs on rather than a divisor.
-      const tau = Math.max(0, ti - t0) * spd
+      const tau = Math.max(0, ti - entranceClock(spec, i, t0, ent)) * spd
       // Damped pendulum around the pin: 14° amplitude, ~1.6 s period, settles
       // in a few swings (the "pinned photo gallery" motion).
       const rot = 14 * Math.exp(-1.3 * tau) * Math.cos(2 * Math.PI * tau / 1.6)
       st = { dx: 0, dy: 0, rot, scale: 1, scaleX: 1, alpha: clamp01(tau / 0.15), dim: 0 }
     } else if (anim === 'fade') {
-      const q = clamp01((ti - t0) / ent)
+      const q = entranceProgress(spec, i, ti, t0, ent)
       st = { dx: 0, dy: 0, rot: 0, scale: 1, scaleX: 1, alpha: q * q * (3 - 2 * q), dim: 0 }
     } else if (anim === 'slide') {
-      const q = clamp01((ti - t0) / ent)
+      const q = entranceProgress(spec, i, ti, t0, ent)
       const settle = Math.pow(1 - q, 3)
       st = { dx: -28 * settle, dy: 0, rot: 0, scale: 1, scaleX: 1, alpha: clamp01((ti - t0) / fade), dim: 0 }
     } else if (anim === 'rise') {
-      const q = clamp01((ti - t0) / ent)
+      const q = entranceProgress(spec, i, ti, t0, ent)
       const settle = Math.pow(1 - q, 3)
       st = { dx: 0, dy: 22 * settle, rot: 0, scale: 1, scaleX: 1, alpha: clamp01((ti - t0) / fade), dim: 0 }
     } else if (anim === 'tumble') {
-      const q = clamp01((ti - t0) / ent)
+      const q = entranceProgress(spec, i, ti, t0, ent)
       const settle = Math.pow(1 - q, 3)
       st = { dx: 10 * settle, dy: -18 * settle, rot: 28 * settle, scale: 1 - 0.15 * settle, scaleX: 1, alpha: clamp01((ti - t0) / fade), dim: 0 }
     } else if (anim === 'zoom') {
-      const q = clamp01((ti - t0) / ent)
+      const q = entranceProgress(spec, i, ti, t0, ent)
       const back = 1 + 2.70158 * Math.pow(q - 1, 3) + 1.70158 * Math.pow(q - 1, 2)
       st = { dx: 0, dy: 0, rot: 0, scale: 0.2 + 0.8 * back, scaleX: 1, alpha: clamp01((ti - t0) / fade), dim: 0 }
     } else if (anim === 'fold') {
-      const q = clamp01((ti - t0) / ent)
+      const q = entranceProgress(spec, i, ti, t0, ent)
       const back = 1 + 2.70158 * Math.pow(q - 1, 3) + 1.70158 * Math.pow(q - 1, 2)
       st = { dx: 0, dy: 0, rot: 0, scale: 1, scaleX: Math.max(0.04, 0.04 + 0.96 * back), alpha: clamp01((ti - t0) / fade), dim: 0 }
     } else if (anim === 'glitch') {
-      const q = clamp01((ti - t0) / ent)
+      const q = entranceProgress(spec, i, ti, t0, ent)
       const j = (1 - q) * (1 - q)
       const seed = Math.trunc(Number(spec.seed)) || 1
       st = { dx: (hash01(seed, i, 61) - 0.5) * 10 * j, dy: (hash01(seed, i, 63) - 0.5) * 6 * j, rot: (hash01(seed, i, 65) - 0.5) * 8 * j, scale: 1, scaleX: 1 + (hash01(seed, i, 67) - 0.5) * 0.18 * j, alpha: clamp01((ti - t0) / fade), dim: 0.15 * j }
     } else if (anim === 'ink') {
-      const q = clamp01((ti - t0) / ent)
+      const q = entranceProgress(spec, i, ti, t0, ent)
       const blob = q * q * (3 - 2 * q)
       st = { dx: 0, dy: 0, rot: 0, scale: 0.35 + 0.65 * blob, scaleX: 1, alpha: blob, dim: 0 }
     } else if (anim === 'brush') {
-      const q = clamp01((ti - t0) / ent)
+      const q = entranceProgress(spec, i, ti, t0, ent)
       const settle = Math.pow(1 - q, 3)
       st = { dx: -36 * settle, dy: 0, rot: 0, scale: 1, scaleX: Math.max(0.12, 1 - 0.55 * settle), alpha: clamp01((ti - t0) / fade), dim: 0 }
     } else if (isCollageLookEntrance(anim)) {
@@ -2313,7 +2791,7 @@ function entranceState (spec: CollageSpec, i: number, anim: string, t0: number, 
       // The paper family, evaluated from one row of `COLLAGE_GEOM` rather than a
       // branch each: the render's twin turns the SAME row into FFmpeg expressions,
       // so a curve cannot mean one motion here and another one in the MP4.
-      const q = clamp01((ti - t0) / ent)
+      const q = entranceProgress(spec, i, ti, t0, ent)
       const row = COLLAGE_GEOM[anim]
       const v = (c: GeomCurve | undefined, base: number) => geomCurve(c, q, base)
       st = {
@@ -2326,7 +2804,7 @@ function entranceState (spec: CollageSpec, i: number, anim: string, t0: number, 
       // A mask reveal: the photo sits exactly where it will stay and is
       // *uncovered*. Everything about the shape lives in collageReveal.ts, which
       // the render reads too — this branch only says how far the sweep has got.
-      st = { dx: 0, dy: 0, rot: 0, scale: 1, scaleX: 1, alpha: 1, dim: 0, revealKind: anim, revealP: revealProgress(anim, clamp01((ti - t0) / ent)), revealDir: photoRevealDir(spec, i) }
+      st = { dx: 0, dy: 0, rot: 0, scale: 1, scaleX: 1, alpha: 1, dim: 0, revealKind: anim, revealP: revealProgress(anim, entranceProgress(spec, i, ti, t0, ent)), revealDir: photoRevealDir(spec, i) }
     } else {
       // none: the photos are simply part of the slide from the first frame,
       // incoming transition included.
@@ -2341,8 +2819,10 @@ export function photoState (spec: CollageSpec, i: number, t: number, leadIn = 0,
   const push = pushDepth(spec, i, t, leadIn)
   const anim = resolveAnim(photoAnim(spec, i))
   const spd = animSpeed(spec, i)
-  const ent = (ENTRANCE_LENGTH[anim] ?? 0) / spd
-  const fade = (ENTRANCE_FADE[anim] ?? 0) / spd
+  // Both through the helpers, so an authored `land` moves the curves, the alpha ramp and
+  // the renderer together rather than only the bar that shows them.
+  const ent = entranceLength(spec, i)
+  const fade = entranceFade(spec, i)
   // A 'reverse' exit re-runs this photo's own entrance backwards over its exit
   // window, so leaving is arriving read in reverse — the same curves, the same
   // mask, and nothing to keep in sync for each animation. One number does it: the
@@ -2366,7 +2846,18 @@ export function photoState (spec: CollageSpec, i: number, t: number, leadIn = 0,
                        ((ENTRANCE_FADE as Record<string, number>)[exAnim] ?? 0) / exSpd, exSpd,
                        exStart + exEnt * (1 - exQ), push)
   }
-  if (spec.kenBurns === true) {
+  const end = photoEnd(spec, i)
+  if (end) {
+    // Carried to the place the person wrote on the arrival's own curve, so the curve picker
+    // and the two delays move it with everything else the arrival does — and so a photo that
+    // was sent somewhere still arrives the way it always did, only further.
+    const qe = entranceProgress(spec, i, ti, t0, ent)
+    st.dx += (end.dx ?? 0) * qe
+    st.dy += (end.dy ?? 0) * qe
+    if (end.zoom !== undefined) st.scale *= 1 + (end.zoom - 1) * qe
+    st.rot += (end.rot ?? 0) * qe
+  }
+  if (photoKenBurns(spec, i)) {
     const land = t0 + ent
     const kb = clamp01((t - land) / Math.max(0.8, collageDuration(spec) * 0.7))
     const seed = Math.trunc(Number(spec.seed)) || 1
@@ -2374,7 +2865,7 @@ export function photoState (spec: CollageSpec, i: number, t: number, leadIn = 0,
     st.dx += (hash01(seed, i, 51) - 0.5) * 5 * kb
     st.dy += (hash01(seed, i, 53) - 0.5) * 3.5 * kb
   }
-  if (spec.sway === true && (t - t0) > ent * 0.7) {
+  if (photoSway(spec, i) && (t - t0) > ent * 0.7) {
     st.rot += 1.5 * Math.sin(t * 2.15 + i * 0.9)
   }
   st = addMotion(spec, i, t, st, t0, ent, leadIn)
@@ -2445,7 +2936,26 @@ export function photoState (spec: CollageSpec, i: number, t: number, leadIn = 0,
   // so this is the preview catching up with the MP4, twin for twin.
   if (t < t0) st.alpha = 0
   else if (exMode !== 'none' && t >= exStart + exitFlyLength(spec, i)) st.alpha = 0
-  else if (exMode === 'none' && t >= (photoUntil(spec, i) !== undefined ? exStart : leadIn + collageExitEnd(spec))) st.alpha = 0
+  else if (exMode === 'none' && photoUntil(spec, i) !== undefined && t >= exStart) st.alpha = 0
+  // …and the photo's own extras, last, so they scale what is visible instead of fighting
+  // the curves: opacity dims the composited result the way a layer's slider does, hidden
+  // takes the picture out of the frame, and a mirror rides the transform the stage already
+  // writes — a flop negates scaleX, a vertical flip is that same negation plus a half turn
+  // (rotate(180)·scaleX(-1) is exactly scaleY(-1)). The render reaches the same pixels with
+  // `colorchannelmixer=aa`, `hflip`/`vflip` and a refused overlay.
+  // The fix point, after every scale has spoken and before the extras, so the marker, the
+  // pixels and the MP4 all aim at the same point.
+  {
+    const [shiftX, shiftY] = focusShift(spec, i, st, aspect, ratios)
+    if (shiftX || shiftY) { st.dx += shiftX; st.dy += shiftY }
+  }
+  if (photoHidden(spec, i)) st.alpha = 0
+  else st.alpha = st.alpha * photoOpacity(spec, i)
+  {
+    const [flipH, flipV] = photoMirror(spec, i)
+    if (flipH) st.scaleX = -st.scaleX
+    if (flipV) { st.scaleX = -st.scaleX; st.rot = st.rot + 180 }
+  }
   // An authored stop is a stop even when nothing was picked to leave with: the
   // photo is simply not composited after it. A cut, not a fade — 'none' plus a
   // dragged lane edge is the lane saying *gone*, and inventing a look nobody asked
@@ -2459,7 +2969,7 @@ export function photoState (spec: CollageSpec, i: number, t: number, leadIn = 0,
  *  entrance), capped at DEPTH.max. 0 unless the spec asks for depth and the
  *  animation can show it (drop / pop). */
 export function pushDepth (spec: CollageSpec, i: number, t: number, leadIn = 0): number {
-  if (spec.depth !== true) return 0
+  if (!photoDepth(spec, i)) return 0
   const anim = spec.animation
   if (anim !== 'drop' && anim !== 'pop' && anim !== 'flip') return 0
   const n = spec.photos?.length ?? 0
@@ -2618,6 +3128,11 @@ export function addMotion (spec: CollageSpec, i: number, t: number, st: PhotoSta
   } else if (id === 'turn') {
     // Turns to the end angle the user picked, from the photo's resting tilt.
     out.rot += photoTurnTo(spec, i) * smoothstep(clamp01(u / span))
+  } else if (id === 'zoom') {
+    // Grows to the size the user picked and holds it: the authored half of a pan-and-zoom,
+    // whose other half is the fix point. `breathe` is this lane with a machine-chosen
+    // amplitude; the render rides it on the size ladder, as every scaling motion must.
+    out.scale *= 1 + (photoZoomTo(spec, i) - 1) * smoothstep(clamp01(u / span))
   } else if (id === 'spin') {
     // Continuous rotation: it turns for `span` seconds and keeps the angle it
     // reached, which is what "spin for three seconds" means. M.rot is degrees
@@ -2775,6 +3290,66 @@ export function photoTurnTo (spec: CollageSpec, i: number): number {
 
 /** Degrees of sprite-canvas headroom photo i's motion needs — the turn a
  *  motion reaches at full amplitude, or for `turn` the photo's own target. */
+/** The photo's authored finish state, or undefined when nobody wrote one (twin of
+ *  `photo_end()`). Fields the person left alone are simply absent, so a caller reads them as
+ *  zeroes rather than having to know which of the four were typed in. */
+export function photoEnd (spec: CollageSpec, i: number): { dx?: number; dy?: number; zoom?: number; rot?: number } | undefined {
+  const photo = spec.photos?.[i] as unknown as Record<string, unknown> | undefined
+  if (!photo) return undefined
+  const out: Record<string, number> = {}
+  for (const [key, name, lo, hi, blank] of END_FIELDS) {
+    const raw = photo[key]
+    const v = typeof raw === 'number' && Number.isFinite(raw) ? raw : null
+    if (v === null || v === blank) continue
+    out[name] = Math.max(lo, Math.min(hi, v))
+  }
+  return Object.keys(out).length ? out : undefined
+}
+
+/** The scale a `zoom` motion ends at (twin of `photo_zoom_to()`). */
+export function photoZoomTo (spec: CollageSpec, i: number): number {
+  const raw = photoField(spec, i, 'zoomTo')
+  const v = typeof raw === 'number' && Number.isFinite(raw) ? raw : null
+  if (v === null) return 1
+  return Math.max(ZOOM_RANGE_MIN, Math.min(ZOOM_RANGE_MAX, v))
+}
+
+/** The point of the mat that does not move while the photo scales, in percent (twin of `photo_focus()`). */
+export function photoFocus (spec: CollageSpec, i: number): [number, number] {
+  const read = (key: 'fx' | 'fy'): number => {
+    const raw = photoField(spec, i, key)
+    const v = typeof raw === 'number' && Number.isFinite(raw) ? raw : null
+    return v === null ? FOCUS_DEFAULT : Math.max(0, Math.min(100, v))
+  }
+  return [read('fx'), read('fy')]
+}
+
+/** Did anyone aim this photo? The shift is skipped at the centre, which is what keeps an
+ *  untouched project emitting exactly the expressions it always did. */
+export function hasFocus (spec: CollageSpec, i: number): boolean {
+  const [fx, fy] = photoFocus(spec, i)
+  return fx !== FOCUS_DEFAULT || fy !== FOCUS_DEFAULT
+}
+
+/** The offset that pins the fix point, in percent of the frame (twin of `focus_shift()`).
+ *
+ *  Scaling a box by S about its centre moves a point at local offset d to S·d, so holding
+ *  that point still means bringing the box back by (1 − S)·d. It runs once, after every
+ *  scale in the chain has spoken — the entrance's, the depth push, Ken Burns, the motion's —
+ *  so the anchor is one point for the whole life of the photo rather than one per lane.
+ *  The box is what moves, so a mirror does not enter this: on a flopped photo the anchor is
+ *  read on the unmirrored mat, which is what the marker on the stage shows.
+ */
+export function focusShift (spec: CollageSpec, i: number, st: { dx: number; dy: number; scale: number; scaleX: number },
+                           aspect: number, ratios?: ArrayLike<number | undefined>): [number, number] {
+  if (!hasFocus(spec, i)) return [0, 0]
+  const pl = placements(spec, aspect, ratios)[i]
+  const [fx, fy] = photoFocus(spec, i)
+  const h = photoMatHeight(spec, i, pl.w, aspect, ratios)
+  const sw = st.scale * Math.abs(st.scaleX)
+  return [(fx - FOCUS_DEFAULT) / 100 * pl.w * (1 - sw), (fy - FOCUS_DEFAULT) / 100 * h * (1 - st.scale)]
+}
+
 export function motionSpin (spec: CollageSpec, i: number): number {
   const { id, amount } = photoMotion(spec, i)
   if (id === 'none') return 0
@@ -2861,6 +3436,14 @@ export function normalizeCollage (raw: unknown): CollageSpec | undefined {
     // A stop that is not after its start is not a stop, and both are kept to the
     // millisecond so a saved project and the preview never round separately.
     const until = rawUntil !== undefined && !(at !== undefined && rawUntil <= at) ? rawUntil : undefined
+    // The two inner boundaries, validated against the outer ones they live between: an
+    // arrival that finishes before it starts, or a departure that begins after the photo is
+    // already gone, is not a timing either engine can honour, so it is dropped and the
+    // animation's own length speaks instead. Mirrors normalize_collage() in collage.py.
+    const rawLand = num(p.land)
+    const land = rawLand !== undefined && !(at !== undefined && rawLand <= at) ? rawLand : undefined
+    const rawLeave = num(p.leave)
+    const leave = rawLeave !== undefined && !(until !== undefined && rawLeave >= until) ? rawLeave : undefined
     const size = num(p.size)
     const cx = num(p.cx)
     const cy = num(p.cy)
@@ -2873,6 +3456,8 @@ export function normalizeCollage (raw: unknown): CollageSpec | undefined {
       name: typeof p.name === 'string' ? p.name : undefined,
       delay: delay !== undefined ? Math.max(0, Math.min(30, delay)) : undefined,
       at: at !== undefined ? Math.round(Math.max(0, Math.min(600, at)) * 1000) / 1000 : undefined,
+      land: land !== undefined ? Math.round(Math.max(0, Math.min(600, land)) * 1000) / 1000 : undefined,
+      leave: leave !== undefined ? Math.round(Math.max(0, Math.min(600, leave)) * 1000) / 1000 : undefined,
       until: until !== undefined ? Math.round(Math.max(0, Math.min(600, until)) * 1000) / 1000 : undefined,
       size: size !== undefined ? Math.max(0.5, Math.min(3, size)) : undefined,
       cx: cx !== undefined ? Math.max(0, Math.min(100, cx)) : undefined,
@@ -2887,6 +3472,35 @@ export function normalizeCollage (raw: unknown): CollageSpec | undefined {
       // it has to survive the save or the lock silently unlocks on reopen — in
       // both engines, which is why python's validator keeps the same key
       ...(p.animLock === true ? { animLock: true } : {}),
+      // The per-photo extras. A default is never written, so a slide that has none of them
+      // keeps exactly the fields it always had — an old project renders the same bytes.
+      ...(typeof p.opacity === 'number' && Number.isFinite(p.opacity) && p.opacity < OPACITY_MAX
+        ? { opacity: Math.round(Math.max(OPACITY_MIN, Math.min(OPACITY_MAX, p.opacity)) * 1000) / 1000 } : {}),
+      ...(p.flipH === true ? { flipH: true } : {}),
+      ...(p.flipV === true ? { flipV: true } : {}),
+      ...(p.hidden === true ? { hidden: true } : {}),
+      ...(p.locked === true ? { locked: true } : {}),
+      // The arrival's clock. A curve nobody chose and two delays nobody typed are not
+      // written at all, so an untouched slide normalises to the fields it always had.
+      ...(cleanCurve(p.curve) ? { curve: cleanCurve(p.curve) } : {}),
+      ...(secondsOf(p.moveIn) > 0 ? { moveIn: Math.round(secondsOf(p.moveIn) * 1000) / 1000 } : {}),
+      ...(num(p.endX) !== undefined && p.endX !== 0 ? { endX: Math.max(-END_RANGE, Math.min(END_RANGE, num(p.endX)!)) } : {}),
+      ...(num(p.endY) !== undefined && p.endY !== 0 ? { endY: Math.max(-END_RANGE, Math.min(END_RANGE, num(p.endY)!)) } : {}),
+      ...(num(p.endZoom) !== undefined && p.endZoom !== 1 && p.endZoom !== 0 ? { endZoom: Math.max(END_ZOOM_MIN, Math.min(END_ZOOM_MAX, num(p.endZoom)!)) } : {}),
+      ...(num(p.endRotate) !== undefined && p.endRotate !== 0 ? { endRotate: Math.max(-END_ROT_MAX, Math.min(END_ROT_MAX, num(p.endRotate)!)) } : {}),
+      ...(typeof p.zoomTo === 'number' && Number.isFinite(p.zoomTo) && p.zoomTo !== 1 && p.zoomTo !== 0
+        ? { zoomTo: Math.round(Math.max(ZOOM_RANGE_MIN, Math.min(ZOOM_RANGE_MAX, p.zoomTo)) * 1000) / 1000 } : {}),
+      ...(typeof p.fx === 'number' && Number.isFinite(p.fx) && p.fx !== FOCUS_DEFAULT
+        ? { fx: Math.round(Math.max(0, Math.min(100, p.fx)) * 10) / 10 } : {}),
+      ...(typeof p.fy === 'number' && Number.isFinite(p.fy) && p.fy !== FOCUS_DEFAULT
+        ? { fy: Math.round(Math.max(0, Math.min(100, p.fy)) * 10) / 10 } : {}),
+      ...(secondsOf(p.moveEnd) > 0 ? { moveEnd: Math.round(secondsOf(p.moveEnd) * 1000) / 1000 } : {}),
+      // A photo's own answer to the three pile-wide effects. Explicit either way, so an
+      // `undefined` here means "inherit" and must stay unwritten.
+      ...(typeof p.depth === 'boolean' ? { depth: p.depth } : {}),
+      ...(typeof p.kenBurns === 'boolean' ? { kenBurns: p.kenBurns } : {}),
+      ...(typeof p.sway === 'boolean' ? { sway: p.sway } : {}),
+      ...(cleanCaption(p.caption) ? { caption: cleanCaption(p.caption) as CollageCaption } : {}),
       ...(isExitChoice(p.exit) ? { exit: p.exit as CollageExitChoice } : {}),
       ...(p.animDir === 1 ? { animDir: 1 as const } : p.animDir === 0 ? { animDir: 0 as const } : {}),
       ...(Number.isFinite(Number(p.animSpeed)) && Number(p.animSpeed) > 0

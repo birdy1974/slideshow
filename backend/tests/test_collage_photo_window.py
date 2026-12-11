@@ -27,6 +27,7 @@ because a lane the render ignores is a lie in a text box.
 from __future__ import annotations
 
 import json
+import math
 import re
 import shutil
 import subprocess
@@ -41,10 +42,10 @@ DRIVER = Path(__file__).resolve().parent / "collage_lane_math.mjs"
 sys.path.insert(0, str(REPO / "backend"))
 sys.path.insert(0, str(REPO))
 
-from app.collage import (base_duration, collage_duration, collage_graph,  # noqa: E402
-                         entrance_length, exit_fly_length, exit_offset, exit_start,
-                         normalize_collage, photo_at, photo_start, photo_state,
-                         photo_until)
+from app.collage import (MIN_ENTRANCE_WINDOW, base_duration, collage_duration,  # noqa: E402
+                         collage_graph, entrance_length, exit_fly_length, exit_offset,
+                         exit_start, normalize_collage, photo_at, photo_start, photo_state,
+                         photo_until, photo_window)
 
 LEAD_IN = 0.5
 
@@ -172,7 +173,7 @@ class AuthoredWindowTest(unittest.TestCase):
         spec = _spec(hold=1.0)
         legacy = base_duration(spec)
         spec["photos"][0]["until"] = legacy + 2.0
-        self.assertGreaterEqual(collage_duration(spec), legacy + 3.0 - 1e-6,
+        self.assertGreaterEqual(base_duration(spec), legacy + 2.0 - 1e-6,
                                 "the slide has to stay up while a photo is on it")
         self.assertGreater(collage_duration(spec), legacy, "and the frame follows, not just the base")
         self.assertAlmostEqual(_windows(spec)[0][1], LEAD_IN + legacy + 2.0, delta=0.05,
@@ -181,7 +182,7 @@ class AuthoredWindowTest(unittest.TestCase):
         tight = _spec(hold=6.0)
         tight["photos"][0]["until"] = 1.5
         self.assertEqual(base_duration(tight), base_duration(_spec(hold=6.0)))
-        self.assertGreater(_alpha(tight, 1, LEAD_IN + 1.0), 0.0)
+        self.assertGreater(_alpha(tight, 1, LEAD_IN + 3.0), 0.0)
 
     def test_a_stopping_photo_with_no_exit_is_cut_not_frozen(self) -> None:
         spec = _spec(exit="none")
@@ -189,11 +190,11 @@ class AuthoredWindowTest(unittest.TestCase):
         self.assertEqual(exit_fly_length(spec, 1), 0.0, "'none' has no fly")
         self.assertEqual(_alpha(spec, 1, LEAD_IN + 1.8), 0.0, "the preview cuts it")
         self.assertGreater(_alpha(spec, 1, LEAD_IN + 1.8 - 0.04), 0.0)
-        self.assertEqual(_alpha(spec, 0, LEAD_IN + 1.8 + 0.5), 0.0, "the background hold starts after the last cut")
+        self.assertEqual(_alpha(spec, 0, LEAD_IN + 1.8 + 0.5), 1.0, "the others keep staying to the end")
         win = _windows(spec)[1]
         self.assertAlmostEqual(win[1], LEAD_IN + 1.8, delta=0.01,
                                msg="the render closes the overlay window too, or the last level holds forever")
-        self.assertAlmostEqual(_windows(spec)[0][1], LEAD_IN + 1.8, delta=0.01)
+        self.assertEqual(_windows(spec)[0][1], float("inf"), "a photo with no exit stays to the end of the slide")
 
     def test_a_stopping_photo_with_an_exit_is_cut_when_its_fly_ends(self) -> None:
         spec = _spec(exit="fade")
@@ -252,8 +253,13 @@ class PopupWiringTest(unittest.TestCase):
         cls.core = (REPO / "src" / "collageCore.ts").read_text()
 
     def test_the_lane_asks_the_engine_instead_of_remembering(self) -> None:
+        # `photoWindow` is in the list because the lane no longer keeps its own: the pair the block
+        # draws is the pair the write freezes, and both are the engine's answer (`windowEnd`), so the
+        # bar, the write and the render cannot come to mean three different windows.
         for helper in ("photoWindow", "photoAt", "photoUntil", "exitFlyLength", "entranceLength"):
             self.assertIn(f"{helper}(", self.lane, f"{helper}() must be the lane's source of truth")
+        self.assertNotIn("function photoWindow", self.lane,
+                         "the lane may read the window, not re-derive it")
         self.assertIn("from './collageCore'", self.lane,
                       "the lane reads the shared engine, so it cannot drift from the render")
         self.assertNotIn("baseDuration", self.lane, "the lane draws windows, it does not schedule them")
@@ -272,6 +278,15 @@ class PopupWiringTest(unittest.TestCase):
                          "the outer box is not a ruler: it also holds the name and value columns")
         self.assertNotIn("setPointerCapture", self.lane,
                          "capture retargets the events the window listener is already handling")
+        # …and the ruler's scale belongs in that snapshot. A body drag writes `at` before it writes
+        # `until`, and that first write re-derives the slide's length, so a pointer move measured
+        # against the *live* span would move the block by the difference between the two rulers
+        # instead of by the distance the pointer travelled.
+        # (`test_collage_hold_regression.py` covers the freeze itself; this is the component half.)
+        self.assertRegex(self.lane, r"drag\.current = \{[\s\S]{0,300}span,",
+                         "the span the drag began on is captured with the pointer and the two times")
+        self.assertNotIn("(held.rect, span,", self.lane,
+                         "the drag maths reads the snapshot, never the live span")
 
     def test_the_exit_end_of_a_lane_says_which_exit_it_ends(self) -> None:
         self.assertIn("exitChoice(spec, i)", self.lane, "the right edge ends an exit, so it names it")
@@ -279,8 +294,13 @@ class PopupWiringTest(unittest.TestCase):
         self.assertIn("exitFlyLength(spec, i)", self.lane)
 
     def test_the_lane_snaps_to_the_frames_the_render_renders(self) -> None:
-        self.assertIn("LANE_FPS = 25", self.math,
-                      "25 frames a second is what the MP4 gets, so the lane must not offer a third of one")
+        # The lane's default grid is the renderer's default frame rate. A boundary between
+        # two frames is not a choice but a surprise: the browser changes on the number and
+        # FFmpeg on the frame, so the bar would show a moment the MP4 never draws. The
+        # popup overrides the default with the project's own output rate, which is the
+        # other half of the promise.
+        self.assertIn("LANE_FPS = 30", self.math,
+                      "the render assumes 30 frames a second when the project says nothing")
         self.assertRegex(self.math.replace(" ", ""), r"Math\.round\(t\*fps\)/fps")
         self.assertIn("MIN_WINDOW = 0.12", self.math)
 
@@ -295,7 +315,12 @@ class PopupWiringTest(unittest.TestCase):
 
     def test_the_popup_writes_both_fields_as_seconds(self) -> None:
         self.assertIn("'at' | 'until'", self.app, "setPhotoLane has to accept the lane's two fields")
-        self.assertIn("lane === 'at' || lane === 'until'", self.app)
+        self.assertIn("lane === 'at' || lane === 'until'", self.app,
+                     "a timing write stays on its own row instead of expanding over the selection")
+        self.assertIn("writePhotoWindow(specNow(), index, lane, value)", self.app,
+                      "and it goes through the engine that pins the windows on screen")
+        # The rounding is the engine's now, so there is one clamp for the lane, the stepper and the
+        # group drag to share. `backend/app/collage.py` normalises the same way on load.
         self.assertRegex(self.core, r"Math\.round\(Math\.min\(600[^\n]*\) \* 1000\) / 1000")
         self.assertRegex(self.app, r"<CollageTimingLanes[\s\S]{0,400}onChange=\{\(i, lane, value\) => setPhotoLane")
 
@@ -612,9 +637,9 @@ class LaneMathTest(unittest.TestCase):
                              "a start cannot pass the stop it is paired with")
         self.assertGreaterEqual(got[2]["pinStop"], 10.0 + 0.12 - 1e-9)
         self.assertLessEqual(got[3]["edgeStart"], 4.0 - 0.12 + 1e-9)
-        self.assertAlmostEqual(got[3]["edgeEnd"], 40.36, places=6,
+        self.assertAlmostEqual(got[3]["edgeEnd"], 40.3666666667, places=6,
                                msg="the other edge does not move when one is dragged, and the one that "
-                                   "does lands on a whole frame (40.3636 s snapped to 40.36 s)")
+                                   "does lands on a whole frame (40.3636 s snapped to 1/30 s)")
 
     def test_an_unusable_track_maps_to_zero_instead_of_a_division(self) -> None:
         got = self._run([
@@ -624,7 +649,232 @@ class LaneMathTest(unittest.TestCase):
             {"rect": {"left": 0, "width": 660}, "span": 60, "snap": 1.237},
         ])
         self.assertEqual([g["secondsAt"] for g in got[:3]], [0.0, 0.0, 0.0])
-        self.assertAlmostEqual(got[3]["snap"], 1.24, places=9, msg="a fortieth of a second is the grid")
+        self.assertAlmostEqual(got[3]["snap"], 1.2333333333, places=9, msg="a thirtieth of a second is the grid")
+
+
+class FourBoundaryLaneTests(unittest.TestCase):
+    """The bar's four handles, measured: `start → land → leave → gone`.
+
+    The lane that shipped could only say when a photo appears and when it is gone, so a
+    person who wanted the entrance to finish before the picture sits still — or wanted to
+    move a departure without moving its length — had no handle for it. Four authored times
+    is the model both engines now share (`photo_window()` in `collage.py`, `photoEdges()`
+    in `collageCore.ts`), and this measures the pointer maths that writes them against an
+    independent transcription of the rules it is meant to implement: hold the neighbours,
+    keep the gap, stay inside the lane, land on a whole frame.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.node = shutil.which("node")
+        if not cls.node or not DRIVER.exists():
+            raise unittest.SkipTest("needs node and the lane math driver")
+
+    def _run(self, cases: list[dict]) -> list[dict]:
+        proc = subprocess.run(
+            [self.node, "--experimental-strip-types", str(DRIVER)],
+            input=json.dumps({"cases": cases}), capture_output=True, text=True, timeout=180,
+        )
+        if proc.returncode != 0:
+            self.fail(f"lane math driver failed: {proc.stderr.strip()[:2000]}")
+        return json.loads(proc.stdout)
+
+    @staticmethod
+    def _snap(t: float, fps: float = 30.0) -> float:
+        """The grid, transcribed: `Math.round` is `floor(x + 0.5)`, which is not what
+        Python's banker's `round` does on a half-frame, and a transcription that disagreed
+        about that would report a defect where there is none."""
+        return math.floor(t * fps + 0.5) / fps
+
+    @staticmethod
+    def _expect(win: dict, edge: str, target: float, span: float, gap: float = 0.12) -> dict:
+        out = dict(win)
+        if edge == "start":
+            out["start"] = max(0.0, min(target, win["land"] - gap))
+        elif edge == "land":
+            out["land"] = min(span, max(target, win["start"] + gap))
+        elif edge == "leave":
+            out["leave"] = min(win["gone"] - gap, max(target, win["land"]))
+        else:
+            out["gone"] = min(span, max(target, win["leave"] + gap))
+        return out
+
+    @staticmethod
+    def _handle(edge: str) -> str:
+        return f"{edge[0].upper()}{edge[1:]}"
+
+    def test_each_boundary_moves_and_holds_its_neighbours(self) -> None:
+        """660 px across a 60 s lane: 66 px is 6 seconds, and one handle moves alone."""
+        track = {"left": 140.0, "width": 660.0}
+        span = 60.0
+        win = {"start": 1.0, "land": 9.0, "leave": 20.0, "gone": 26.0}
+        moves = [("start", 366), ("start", 234), ("land", 366), ("land", 234),
+                 ("leave", 366), ("leave", 234), ("gone", 366), ("gone", 234),
+                 ("start", 700), ("gone", 100), ("leave", 700), ("land", 100), ("gone", 700)]
+        cases = [{"rect": track, "span": span, "from": 300, "to": to, "window": win, "edge": edge}
+                 for edge, to in moves]
+        got = self._run(cases)
+        for (edge, to), case, one in zip(moves, cases, got):
+            travel = (to - 300) / 660.0 * span
+            want = self._expect(win, edge, self._snap(win[edge] + travel, 30), span)
+            handle = f"drag{self._handle(edge)}"
+            for key in ("start", "land", "leave", "gone"):
+                self.assertAlmostEqual(one["window"][handle][key], want[key], places=6,
+                                       msg=f"{edge} dragged to x={to}: {key}")
+                if key != edge:
+                    self.assertAlmostEqual(one["window"][handle][key], win[key], places=6,
+                                           msg=f"{edge} dragged to x={to} must not move {key}")
+        # the clamps, spelled out: free travel, the lane's own ends, and the neighbour rules
+        clamps = {
+            "start +6": (0, 7.0), "start -6": (1, 0.0), "land +6": (2, 15.0), "land -6": (3, 3.0),
+            "leave +6": (4, 25.88), "leave -6": (5, 14.0),
+            "gone +6": (6, 32.0), "gone -6": (7, 20.12),
+            "start past its land": (8, 8.88), "gone before its leave": (9, 20.12),
+            "leave past its gone": (10, 25.88), "land squeezed shut": (11, 1.12),
+            "gone past the ruler": (12, 60.0),
+        }
+        for label, (index, value) in clamps.items():
+            edge = moves[index][0]
+            self.assertAlmostEqual(got[index]["window"][f"drag{self._handle(edge)}"][edge], value, places=6,
+                                   msg=f"{label} on a 660 px track over a 60 s lane")
+
+    def test_the_body_slide_keeps_every_span_inside_the_window(self) -> None:
+        """Dragging a bar means "play this photo later", not "retime its entrance": the four
+        boundaries shift together and the three spans come out unchanged."""
+        track = {"left": 0.0, "width": 600.0}
+        span = 60.0
+        win = {"start": 2.0, "land": 3.0, "leave": 5.0, "gone": 5.5}
+        got = self._run([
+            {"rect": track, "span": span, "from": 100, "to": 150, "window": win},
+            {"rect": track, "span": span, "from": 100, "to": 20, "window": win},
+            {"rect": track, "span": span, "from": 100, "to": 900, "window": win},
+            {"rect": track, "span": span, "from": 100, "to": 900, "window": win,
+             "others": [{"start": 0.0, "land": 1.0, "leave": 2.0, "gone": 40.0},
+                        {"start": 55.0, "land": 56.0, "leave": 57.0, "gone": 58.0}]},
+        ])
+        moved = got[0]["window"]["slide"]
+        self.assertAlmostEqual(moved["start"], 7.0, places=6, msg="50 px of a 600 px track over 60 s is 5 s")
+        self.assertEqual([round(moved[k] - win[k], 6) for k in ("land", "leave", "gone")], [5.0, 5.0, 5.0])
+        self.assertEqual([round(moved[b] - moved[a], 6) for a, b in
+                          (("start", "land"), ("land", "leave"), ("leave", "gone"))],
+                         [1.0, 2.0, 0.5], msg="the entrance, the hold and the fly are the person's")
+        self.assertAlmostEqual(got[1]["window"]["slide"]["start"], 0.0, places=6, msg="never before the lane")
+        # 3.5 s wide on a 60 s ruler, so the furthest its start can go is 56.5
+        far = got[2]["window"]["slide"]
+        self.assertAlmostEqual(far["start"], 56.5, places=6, msg="a bar stops at the end of the ruler…")
+        self.assertAlmostEqual(far["gone"], 60.0, places=6, msg="…with its whole fly still inside it")
+        group = got[3]["window"]["slideGroup"]
+        # the first member is 40 s wide, so its start can only reach 20 s
+        self.assertEqual([round(row["start"], 6) for row in group], [20.0, 57.0],
+                         "the same shift for every member, each clamped against the lane on its own")
+        self.assertEqual([round(row["gone"] - row["start"], 6) for row in group], [40.0, 3.0],
+                         "a member keeps its own entrance, hold and fly when it is stopped by the end")
+
+    def test_a_click_pins_one_boundary_at_the_pointer(self) -> None:
+        track = {"left": 0.0, "width": 600.0}
+        span = 60.0
+        win = {"start": 1.0, "land": 2.0, "leave": 5.0, "gone": 6.0}
+        pins = [(edge, x) for edge in ("start", "land", "leave", "gone") for x in (250.0, 5.0, 595.0)]
+        cases = [{"rect": track, "span": span, "x": x, "window": win, "edge": edge} for edge, x in pins]
+        got = self._run(cases)
+        for (edge, x), case, one in zip(pins, cases, got):
+            t = max(0.0, min(span, x / 600.0 * span))
+            want = self._expect(win, edge, self._snap(t, 30), span)
+            handle = f"pin{self._handle(edge)}"
+            for key in ("start", "land", "leave", "gone"):
+                self.assertAlmostEqual(one["window"][handle][key], want[key], places=6,
+                                       msg=f"pin {edge} at x={x}: {key}")
+        read = {(edge, x): one["window"][f"pin{self._handle(edge)}"][edge]
+                for (edge, x), one in zip(pins, got)}
+        self.assertAlmostEqual(read[("land", 250.0)], 25.0, places=6, msg="a click pins that boundary")
+        self.assertAlmostEqual(read[("start", 5.0)], 0.5, places=6, msg="…at the pointer, on the grid")
+        self.assertAlmostEqual(read[("start", 250.0)], 1.88, places=6,
+                               msg="…and not past the boundary in front of it")
+        self.assertAlmostEqual(read[("gone", 595.0)], 59.5, places=6, msg="a click near the end is honoured")
+        self.assertAlmostEqual(read[("leave", 595.0)], 5.88, places=6,
+                               msg="…but a departure still stops short of its own cut")
+
+    def test_a_cut_leaves_no_fly_to_protect(self) -> None:
+        """A photo with no exit ends on a cut, so `leave` and `gone` are allowed to touch:
+        the gap is the caller's, not a constant the module insists on."""
+        track = {"left": 0.0, "width": 600.0}
+        span = 60.0
+        win = {"start": 1.0, "land": 2.0, "leave": 5.0, "gone": 5.0}
+        cases = [{"rect": track, "span": span, "from": 300, "to": 240, "window": win,
+                  "edge": "gone", "gap": gap} for gap in (0.0, 0.12)]
+        got = self._run(cases)
+        self.assertAlmostEqual(got[0]["window"]["dragGone"]["gone"], 5.0, places=6,
+                               msg="with gap 0 the cut sits on its own departure, no fly at all")
+        self.assertAlmostEqual(got[1]["window"]["dragGone"]["gone"], 5.12, places=6,
+                               msg="with a gap the fly keeps its minimum instead of inverting")
+        self.assertAlmostEqual(got[0]["window"]["gap"], 0.0, places=6)
+        self.assertAlmostEqual(self._run([{"rect": track, "span": span, "from": 0, "to": 0,
+                                           "window": win, "edge": "land", "gap": 7.0}])[0]["window"]["gap"],
+                               7.0, places=6, msg="the gap is reported, not invented per caller")
+
+    def test_the_grid_is_the_projects_frame_rate_not_a_constant(self) -> None:
+        """The same drag on a 24 fps lane and a 60 fps lane lands on different seconds, and
+        both are whole frames of the MP4 that will be rendered."""
+        track = {"left": 0.0, "width": 1200.0}
+        span = 12.0
+        win = {"start": 1.0, "land": 2.0, "leave": 5.0, "gone": 6.0}
+        rates = (24, 25, 30, 50, 60)
+        cases = [{"rect": track, "span": span, "from": 600, "to": 610, "window": win,
+                  "edge": "gone", "fps": fps} for fps in rates]
+        got = self._run(cases)
+        seen = {}
+        for fps, one in zip(rates, got):
+            value = one["window"]["dragGone"]["gone"]
+            seen[fps] = value
+            self.assertAlmostEqual(value * fps, round(value * fps), places=5,
+                                   msg=f"{value}s is not a whole frame at {fps} fps")
+            self.assertAlmostEqual(value, self._snap(6.1, fps), places=9)
+        self.assertAlmostEqual(seen[24], 6.083333, places=5, msg="a 1/24 s grid")
+        self.assertAlmostEqual(seen[25], 6.12, places=5, msg="a 1/25 s grid")
+        self.assertAlmostEqual(seen[30], 6.1, places=5, msg="and the default 1/30 s grid")
+        self.assertNotEqual(seen[24], seen[30],
+                            msg="a lane that ignored the project's rate would offer frames the MP4 never has")
+        self.assertAlmostEqual(self._run([{"rect": track, "span": span, "from": 600, "to": 610,
+                                           "window": win, "edge": "gone"}])[0]["window"]["dragGone"]["gone"],
+                               seen[30], places=9, msg="no rate asked means the lane's own default")
+
+    def test_the_engine_and_the_bar_agree_on_the_same_four_numbers(self) -> None:
+        """The bar's zones come from the engine's `photo_window`, so the handles cannot drift
+        from what the render clips its overlays to — and the four authored fields round-trip
+        through the engine's own gate with the order rules both gates share."""
+        spec = normalize_collage({"collage": {
+            "layout": "grid", "animation": "drop", "exit": "sweep", "hold": 2.0, "seed": 7,
+            "photos": [
+                {"path": "a.jpg", "delay": 0.4},
+                {"path": "b.jpg", "delay": 0.4, "at": 1.0, "land": 3.0, "leave": 4.5, "until": 5.2},
+                {"path": "c.jpg", "delay": 0.4, "at": 0.5, "land": 0.52},   # floors, does not cross
+                {"path": "d.jpg", "delay": 0.4, "exit": "none", "leave": 3.0, "until": 9.0},
+                {"path": "e.jpg", "delay": 0.4, "at": 2.0, "land": 1.0, "leave": 9.0, "until": 3.0},
+            ],
+        }})
+        self.assertIsNotNone(spec)
+        windows = [photo_window(spec, i) for i in range(5)]
+        # the order the bar draws is the order the engine computes
+        for win in windows:
+            self.assertLessEqual(win["start"], win["land"] + 1e-9)
+            self.assertLessEqual(win["land"], win["leave"] + 1e-9)
+            self.assertLessEqual(win["leave"], win["gone"] + 1e-9)
+        self.assertAlmostEqual(windows[1]["land"] - windows[1]["start"], 2.0, places=6,
+                               msg="an authored `land` outranks the animation's own length")
+        self.assertAlmostEqual(windows[1]["gone"] - windows[1]["leave"], 0.7, places=6,
+                               msg="`leave` → `until` is the fly, read straight off the bar")
+        self.assertAlmostEqual(windows[2]["land"] - windows[2]["start"], MIN_ENTRANCE_WINDOW, places=6,
+                               msg="a window dragged shut floors instead of running backwards")
+        self.assertAlmostEqual(windows[3]["leave"], 3.0, places=6)
+        self.assertAlmostEqual(windows[3]["gone"], 3.0, places=6,
+                               msg="a cut: the photo simply stops being composited at `leave`")
+        kept = spec["photos"][4]
+        self.assertNotIn("land", kept, "an arrival before its own start is not a timing")
+        self.assertNotIn("leave", kept, "a departure after the stop is not a timing")
+        self.assertAlmostEqual(windows[4]["gone"], windows[4]["leave"] + exit_fly_length(spec, 4), places=6)
+        # and the slide ends where the last bar ends — no reserve behind it
+        self.assertAlmostEqual(collage_duration(spec), round(max(w["gone"] for w in windows), 2), places=6,
+                               msg="the bar's right edge is the truth about the MP4's length")
 
 
 if __name__ == "__main__":

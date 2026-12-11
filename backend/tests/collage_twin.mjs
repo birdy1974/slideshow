@@ -58,6 +58,12 @@ for (const c of input.cases) {
       base: core.baseDuration(spec),
     },
     start: pls.map((_, i) => core.photoStart(spec, i, c.leadIn)),
+    // The four boundaries of each photo's window, as the timing bar draws them: the
+    // preview's bar and the render's overlay windows must be the same four numbers.
+    window: pls.map((_, i) => core.photoEdges(spec, i, c.leadIn)),
+    gone: core.lastPhotoGone(spec, c.leadIn),
+    quantised: [2.04, 0.333, 5.9].map(v => [core.quantiseSeconds(v, 24), core.quantiseSeconds(v, 25),
+                                           core.quantiseSeconds(v, 30), core.quantiseSeconds(v, 60)]),
     duration: core.collageDuration(spec),
     placements: pls,
     states,

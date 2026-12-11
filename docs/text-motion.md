@@ -80,15 +80,18 @@ The browser (`normalizeTextFx`, `src/textFx.ts`) and the backend
 
 ## 2. Registry v2: `registry/text-motion.json`
 
-It holds 15 categories, **129 effects** (59 enter, 37 while shown, 33 exit) and
-**19 presets**. Both engines read it, so effects are data, not code. Adding an
-effect means adding JSON; `tests/test_text_motion_twin.py` then checks it
-automatically in both engines.
+It holds 15 categories, **156 effects** and **23 presets**. Both engines read
+it, so effects are data, not code. Adding an effect means adding JSON;
+`tests/test_text_motion_twin.py` then checks it automatically in both engines.
 
 * **Effect**:
   * `id`, `label`, `phase` (`in` / `hold` / `out`), `category`, `symbol`, `unit`;
   * `tracks`: keyframes per channel over the unit's local time `u` ∈ [0, 1],
-    with easing names and `{"rand": [a, b]}` jitter;
+    with easing names and `{"rand": [a, b]}` jitter — or a *generator* instead of
+    keyframes: `sine`, `noise`, `flicker`, `bounce`, `physics`, and `roll` (the
+    measured scroll of *Credits roll* and *Stock ticker*, whose travel is one
+    frame extent plus the block's own, so the last line really leaves: see
+    `docs/fotomagico-6-feature-options.md` §A7);
   * `params`: referenced as `"$name"`;
   * optional:
     * `content` (scramble, split-flap, count up/down);

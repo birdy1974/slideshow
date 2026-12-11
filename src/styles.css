@@ -1654,6 +1654,62 @@ main{max-width:1680px;margin:auto;padding:34px 36px 70px}.project-heading{displa
 .collage-window-auto{border:1px solid #4a4f45;background:#23261f;color:#c9cdc4;font:800 8px Manrope;border-radius:4px;padding:0 4px;height:14px;cursor:pointer}
 .collage-window-auto:hover{border-color:#78a13e;color:#fff}
 @media (max-width:1240px){.collage-window-ruler,.collage-window-row{grid-template-columns:minmax(0,88px) minmax(0,1fr) 82px}}
+/* The four-boundary bar of the second collage editor: one row per photo, three zones
+   (arriving · sitting · leaving) and four draggable lines. Colours are the popup's own:
+   the entrance is the hatch the lane already used, the visible hold is the block, and the
+   departure takes the amber the timing lane uses for a pinned photo. */
+.collage-bar{display:flex;flex-direction:column;gap:3px;border:1px solid #3d423a;border-radius:6px;background:#1d2019;padding:6px 7px 7px;user-select:none;touch-action:none}
+.collage-bar-ruler,.collage-bar-row{display:grid;grid-template-columns:minmax(0,128px) minmax(0,1fr) 132px;gap:7px;align-items:center}
+.collage-bar-ruler{height:13px}
+.collage-bar-ruler .collage-bar-key,.collage-bar-ruler .collage-bar-values{font:800 7px Manrope;letter-spacing:.6px;color:#7f857a}
+.collage-bar-ruler .collage-bar-values{text-align:right;justify-content:flex-end;gap:0}
+.collage-bar-ruler .collage-bar-values em{margin-left:10px}
+.collage-bar-track{position:relative;min-width:0;height:22px}
+.collage-bar-ruler-track{height:13px;border-bottom:1px solid #31352c}
+.collage-bar-ruler b{position:absolute;top:0;bottom:0;width:1px;background:#3d423a}
+.collage-bar-ruler b s{position:absolute;left:2px;top:0;font:700 7px Manrope;color:#7f857a;text-decoration:none}
+.collage-bar-row{height:22px;border-radius:4px}
+.collage-bar-row:hover{background:#23261f}
+.collage-bar-row.active{background:#272c20}
+.collage-bar-row.lead{outline:1px solid #a3cd63;outline-offset:-1px}
+.collage-bar-row.pinned{box-shadow:inset 2px 0 0 #d9b35d}
+.collage-bar-key{display:flex;align-items:center;gap:5px;min-width:0;font-size:8px;color:#b8bcb2}
+.collage-bar-key input[type=checkbox]{flex:0 0 auto;width:11px;height:11px;margin:0;padding:0;cursor:pointer;accent-color:#a3cd63;background:#23261f}
+.collage-bar-key i{flex:0 0 auto;width:14px;height:14px;border-radius:3px;background:#3a4035;color:#dfe2da;font:800 8px Manrope;display:grid;place-items:center;font-style:normal;cursor:pointer}
+.collage-bar-key i:hover{outline:1px solid #a3cd63;outline-offset:1px}
+.collage-bar-row.pinned .collage-bar-key i{background:#d9b35d;color:#231c07}
+.collage-bar-all em{font-style:normal}
+.collage-bar-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.collage-bar-row .collage-bar-track{background:repeating-linear-gradient(90deg,#23261f,#23261f 1px,#282c23 1px,#282c23 3px);border-radius:4px}
+.collage-bar-block{position:absolute;top:3px;bottom:3px;min-width:8px;border-radius:4px;background:#55643f;border:1px solid #7fa04a;cursor:grab;touch-action:none;box-shadow:0 1px 0 #0006}
+.collage-bar-row.pinned .collage-bar-block{background:#78a13e;border-color:#a3cd63}
+.collage-bar-zone{position:absolute;top:0;bottom:0;pointer-events:none}
+.collage-bar-zone.arrive{left:0;background:linear-gradient(90deg,#ffffff3a,#ffffff08)}
+.collage-bar-zone.visible{background:transparent}
+.collage-bar-zone.depart{right:0;background:linear-gradient(270deg,#d9b35d55,#d9b35d08);border-left:1px dashed #ffffff44}
+/* The two dead seconds inside an arrival (CollageTimingBars `restZones`) and the outgoing
+   transition handle the join renders past the slide's own content. Both are stretches where
+   the picture does NOT move, so they are drawn as absence rather than as another phase. */
+.collage-bar-zone.rest{background:repeating-linear-gradient(45deg,#00000033,#00000033 2px,#00000011 2px,#00000011 5px)}
+.collage-bar-zone.rest.in{left:0;border-right:1px solid #ffffff33}
+.collage-bar-zone.rest.out{right:0;border-left:1px solid #ffffff33}
+.collage-bar-handle{position:absolute;top:0;bottom:0;background:linear-gradient(90deg,#8ea0b833,#8ea0b814);border-left:1px dashed #8ea0b866;pointer-events:none}
+.collage-bar-line{position:absolute;top:-2px;bottom:-2px;width:8px;margin-left:-4px;border:0;padding:0;border-radius:3px;background:#e8ecdf;box-shadow:0 0 0 1px #141a0c99;cursor:ew-resize;touch-action:none}
+.collage-bar-line:hover{background:#fff}
+.collage-bar-line.start{background:#eef1e8}
+.collage-bar-line.land{background:#a3cd63}
+.collage-bar-line.leave{background:#d9b35d}
+.collage-bar-line.gone{background:#e07a5f}
+.collage-bar-ghost{position:absolute;top:7px;bottom:7px;border:1px dashed #6c7660;border-radius:4px;pointer-events:none;opacity:.75}
+.collage-bar-playhead{position:absolute;top:-3px;bottom:-3px;width:1px;background:#f2f4ee;pointer-events:none;box-shadow:0 0 3px #0009}
+.collage-bar-values{display:flex;justify-content:flex-end;align-items:center;gap:4px}
+.collage-bar-values em{font:700 8px Manrope;color:#a7ada0;font-style:normal;white-space:nowrap;min-width:24px;text-align:right}
+.collage-bar-values em.land{color:#a3cd63}
+.collage-bar-values em.leave{color:#d9b35d}
+.collage-bar-values em.until{color:#e07a5f}
+.collage-bar-auto{border:1px solid #4a4f45;background:#23261f;color:#c9cdc4;font:800 8px Manrope;border-radius:4px;padding:0 4px;height:14px;cursor:pointer}
+.collage-bar-auto:hover{border-color:#78a13e;color:#fff}
+@media (max-width:1240px){.collage-bar-ruler,.collage-bar-row{grid-template-columns:minmax(0,88px) minmax(0,1fr) 108px}}
 .collage-preview-controls{position:absolute;top:8px;right:8px;z-index:8;display:flex;align-items:center;gap:2px;padding:3px;border:1px solid #ffffff30;border-radius:7px;background:#111d;color:#f4f6f0;box-shadow:0 2px 8px #0005;backdrop-filter:blur(6px)}
 .collage-preview-controls button{height:25px;display:flex;align-items:center;justify-content:center;gap:4px;padding:0 6px;border:1px solid transparent;border-radius:4px;background:transparent;color:inherit;font:700 8px Manrope,sans-serif;cursor:pointer;transition:background .12s,border-color .12s,color .12s}
 .collage-preview-controls button:hover:not(:disabled){background:#ffffff18;border-color:#ffffff26}
@@ -1708,6 +1764,15 @@ main{max-width:1680px;margin:auto;padding:34px 36px 70px}.project-heading{displa
 .collage-lane-num b{font-size:9px;color:#8b907f;min-width:9px}
 
 .collage-move-ghost{position:absolute;z-index:7;box-sizing:border-box;pointer-events:none;border:2px dashed var(--lime);opacity:.92}
+/* The fix point a zoom is aimed with: a crosshair with a dot, drawn in the photo layer so it
+   rides the mat it marks, and counter-scaled every frame so it stays this size on screen.
+   Cyan, not lime: the lime already means "selected" and "where it ends up". */
+.collage-focus-mark{position:absolute;z-index:8;width:30px;height:30px;padding:0;border:0;background:none;display:grid;place-items:center;cursor:crosshair;pointer-events:auto;touch-action:none}
+.collage-focus-cross{position:absolute;inset:0;background:linear-gradient(#8fdcff,#8fdcff) center/100% 1px no-repeat,linear-gradient(#8fdcff,#8fdcff) center/1px 100% no-repeat;opacity:.8}
+.collage-focus-dot{position:absolute;width:11px;height:11px;border-radius:50%;border:1.5px solid #8fdcff;background:#0d1a20c8;box-shadow:0 0 6px #0009}
+.collage-focus-mark:hover .collage-focus-dot{background:#8fdcff55}
+.collage-focus-mark:active{cursor:grabbing}
+.collage-focus-mark:focus-visible{outline:1px solid #8fdcff;outline-offset:3px}
 
 .collage-move-handle,.collage-turn-handle{position:absolute;z-index:9;display:grid;place-items:center;width:26px;height:26px;padding:0;border:1px solid #a4ca6c;border-radius:50%;background:#1b1f18e8;color:#d1ef9d;box-shadow:0 2px 8px #0009;cursor:grab;pointer-events:auto;touch-action:none}
 
@@ -2210,3 +2275,161 @@ html.modal-open,html.modal-open body{overflow:hidden}
 
 /* Render jobs have both an action and a log link, including while running. */
 @media (min-width:761px){.queue-card{grid-template-columns:100px minmax(0,1fr) auto auto auto}}
+
+/* ============================================================
+   The second collage interface (CollageEditorV2)
+   Preview on top, the photos in a row under it, one timing bar per photo in the
+   same order, and the picked photo's own settings beside them. Reuses the app's
+   tokens so both editors read as one product.
+   ============================================================ */
+.collage-v2{width:min(1280px,96vw);max-height:94vh;display:flex;flex-direction:column}
+.cv2-cols{display:grid;grid-template-columns:minmax(0,1fr) 356px;gap:14px;padding:14px;overflow:auto;background:#f6f6f2}
+.cv2-stage{display:flex;flex-direction:column;gap:10px;min-width:0}
+.cv2-stage .collage-stage,.cv2-stage .frame-stage{border-radius:11px;overflow:hidden;box-shadow:0 8px 26px #1a1c1722}
+.cv2-strip{display:flex;gap:6px;overflow-x:auto;padding:2px 0 6px}
+/* A4 — the Match card. Both popups mount the same component, so the palette is carried by the
+   host: the shipped popup is dark, the V2 panel is light, and only the colours differ. */
+.collage-match{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;padding:8px;margin-top:2px;
+  border:1px solid #343a30;border-radius:9px;background:#181b15}
+.collage-match-lab{font:800 8px Manrope;letter-spacing:1px;color:#8b907f;text-transform:uppercase}
+.collage-match label{display:flex;align-items:center;gap:5px;font:700 9px Manrope;color:#9aa293}
+.collage-match select{max-width:158px;font:600 11px Manrope;background:#fff;color:#2f352c;border:1px solid #c7cabf;border-radius:5px;padding:2px 4px}
+.collage-match-cards{display:flex;flex-wrap:wrap;gap:5px}
+.collage-match-cards button{height:25px;border:1px solid #494e45;border-radius:6px;background:#20231f;color:#c9cec2;
+  font:700 10px Manrope;padding:0 8px;display:inline-flex;align-items:center;gap:4px;cursor:pointer}
+.collage-match-cards button:hover:not(:disabled){border-color:#718f46;color:#e8f0d8}
+.collage-match-cards button:disabled{opacity:.4;cursor:not-allowed}
+.collage-match-note{flex:1 0 100%;line-height:1.45;font-size:9px;color:#8b907f}
+.collage-match-prev{display:inline-flex;align-items:center;gap:4px}
+.collage-match.cv2{background:#f5f6f1;border-color:#dfe2d9}
+.collage-match.cv2 .collage-match-lab{color:#8b8e86}
+.collage-match.cv2 label{color:#6c7065}
+.collage-match.cv2 .collage-match-cards button{background:#fff;border-color:var(--line);color:#5b5f56}
+.collage-match.cv2 .collage-match-cards button:hover:not(:disabled){border-color:#b9bfb0;color:#2f352c}
+.collage-match.cv2 .collage-match-note{color:#8b8e86}
+.cv2-chip{position:relative;flex:0 0 auto;width:70px;padding:4px 4px 3px;border:1px solid var(--line);border-radius:9px;background:#fff;text-align:center;cursor:grab;transition:border-color .12s,box-shadow .12s}
+.cv2-chip:hover{border-color:#b9bfb0}
+.cv2-chip img{display:block;width:100%;height:48px;object-fit:cover;border-radius:5px;background:#e9eae4}
+.cv2-chip b{position:absolute;left:7px;top:6px;font:800 8px Manrope;color:#fff;background:#22251fb3;border-radius:4px;padding:1px 4px}
+.cv2-chip em{display:block;font:700 8px Manrope;font-style:normal;color:var(--muted);margin-top:3px;white-space:nowrap}
+.cv2-chip.on{border-color:#84a950;box-shadow:0 0 0 2px #cae6a3}
+.cv2-chip.off img{opacity:.32;filter:grayscale(1)}
+.cv2-chip.off em{color:#b3b6ae;text-decoration:line-through}
+.cv2-chip.locked b:after{content:" 🔒"}
+.cv2-chip.drop{border-color:var(--green);border-style:dashed}
+.cv2-chip.add{width:64px;min-height:70px;display:grid;place-items:center;border-style:dashed;color:var(--green);font:700 10px Manrope;background:#f7f9f3}
+.cv2-panel{display:flex;flex-direction:column;gap:8px;align-self:start;position:sticky;top:0}
+.cv2-empty{font-size:11px;color:var(--muted);background:#fff;border:1px dashed var(--line);border-radius:10px;padding:14px;line-height:1.5}
+.cv2-group{border:1px solid var(--line);border-radius:11px;background:#fff;overflow:hidden}
+.cv2-head{width:100%;border:0;background:#f4f5f0;display:flex;align-items:center;gap:8px;padding:9px 11px;font:700 11px Manrope;color:#3a3e36}
+.cv2-head small{font:600 9px Manrope;color:var(--muted);margin-left:auto}
+.cv2-head svg{color:#8d9188}
+.cv2-body{padding:11px;display:flex;flex-direction:column;gap:11px;border-top:1px solid #ebece6}
+.cv2-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px 10px}
+.cv2-grid label,.cv2-extras label,.cv2-inline,.cv2-row label{display:flex;align-items:center;gap:6px;font:700 9px Manrope;color:#6b6f66;letter-spacing:.3px}
+.cv2-grid input[type=range],.cv2-extras input[type=range]{flex:1;min-width:60px}
+.cv2-grid b,.cv2-extras b,.cv2-row b{font:700 9px Manrope;color:#3f4439;min-width:34px;text-align:right}
+.cv2-grid input[type=number],.cv2-row input[type=number],.cv2-inline input[type=number]{width:56px;height:26px;border:1px solid var(--line);border-radius:6px;padding:0 5px;font-size:11px;background:#fdfdfb}
+.cv2-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;border-top:1px dashed #e7e8e2;padding-top:9px}
+.cv2-lab{font:800 8px Manrope;letter-spacing:1px;color:#8b8e86;flex:0 0 auto}
+.cv2-row select,.cv2-inline select{height:26px;border:1px solid var(--line);border-radius:6px;background:#fff;font-size:11px;color:#3c4137;flex:1;min-width:96px}
+.cv2-row small,.cv2-note{font-size:9px;color:var(--muted)}
+.cv2-note{flex:1 0 100%;line-height:1.45}
+.cv2-extras{display:flex;align-items:center;gap:7px;flex-wrap:wrap;border-top:1px dashed #e7e8e2;padding-top:9px}
+.cv2-tog{height:26px;border:1px solid var(--line);border-radius:6px;background:#f7f8f4;color:#5f6359;font:700 9px Manrope;padding:0 8px;display:inline-flex;align-items:center;gap:4px}
+.cv2-tog:hover{border-color:#b9bfb0}
+.cv2-tog.on{background:var(--lime);border-color:#b8df59;color:#263216}
+.cv2-actions{display:flex;gap:6px;flex-wrap:wrap}
+.cv2-actions .btn{height:27px;padding:0 9px;font-size:10px}
+.cv2-actions .danger{color:#9b2c22;border-color:#e6c4c0}
+.cv2-cards{display:flex;flex-wrap:wrap;gap:6px}
+.cv2-cards button{height:27px;min-width:58px;border:1px solid var(--line);border-radius:7px;background:#fff;color:#5b5f56;font:700 10px Manrope;padding:0 9px;display:inline-flex;align-items:center;gap:4px}
+.cv2-cards button:hover:not(:disabled){border-color:#b9bfb0}
+.cv2-cards button.on{background:#e6efd9;border-color:#b8cf94;color:#526b31}
+.cv2-cards button:disabled{opacity:.45;cursor:not-allowed}
+.cv2-bg{display:flex;flex-direction:column;gap:9px}
+.cv2-bg img{width:100%;max-height:120px;object-fit:cover;border-radius:8px;border:1px solid var(--line)}
+.cv2-inline{gap:8px}
+.cv2-thumbs{display:grid;grid-template-columns:repeat(8,1fr);gap:4px}
+.cv2-thumbs img{width:100%;height:34px;object-fit:cover;border-radius:4px;border:1px solid var(--line);cursor:pointer}
+.cv2-thumbs img:hover{border-color:var(--green)}
+@media (max-width:1100px){.cv2-cols{grid-template-columns:minmax(0,1fr)}.cv2-panel{position:static}}
+/* A photo's own caption line. Absolute inside .collage-mat (which is itself absolutely
+   placed), positioned by the same five numbers the render hands to drawtext — see
+   captionLayout() in collageCore.ts and caption_filter() in backend/app/collage.py. It
+   inherits the mat's transform, fade, opacity, depth dim and shape mask by being its child,
+   which is why it needs no per-frame JavaScript at all. */
+.collage-caption{position:absolute;z-index:1;pointer-events:none;font-weight:600;letter-spacing:.2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.collage-caption.band{border-radius:3px;box-sizing:content-box}
+.cv2-caption{display:flex;flex-direction:column;gap:8px;border-top:1px dashed #e7e8e2;padding-top:9px}
+.cv2-cap-text{display:flex;align-items:center;gap:6px;font:700 9px Manrope;color:#6b6f66;letter-spacing:.3px}
+.cv2-cap-text input{flex:1;min-width:0;height:28px;border:1px solid var(--line);border-radius:6px;padding:0 7px;font-size:11px;background:#fdfdfb}
+.cv2-cap-text input:focus{outline:0;border-color:#a8c07f;background:#fff}
+.cv2-row input.cv2-font{width:78px;height:26px;border:1px solid var(--line);border-radius:6px;padding:0 6px;font-size:10px}
+.cv2-tog.off{background:#f0f1ec;border-color:#dcddd7;color:#8a8e84;box-shadow:inset 0 0 0 1px #eceee6}
+/* The caption's font row: the app's picker chip plus the way back to inheriting the
+   slide's own font. The picker's own popup is styled by .font-picker in the app's CSS —
+   this only sizes the chip into the panel's 9px label grid. */
+.cv2-cap-font{display:flex;align-items:center;gap:6px;flex:1;min-width:0}
+.cv2-cap-font .font-chip{height:26px;max-width:150px}
+.cv2-unset{height:26px;border:1px solid var(--line);border-radius:6px;background:#f7f8f4;color:#5f6359;font:700 9px Manrope;padding:0 7px;display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+.cv2-unset:hover{border-color:#b9bfb0;background:#fff}
+/* The work surface of the second interface is light while the modal frame around it is the
+   app's dark chrome (`.frame-editor` sets `color:#fff`). Every control inside `.cv2-cols`
+   therefore needs its ink named, or a native input would type white onto a white card —
+   which is why this is one scoped rule rather than a colour on each control. The font chip
+   is the app's dark popup variant by inheritance, so it is pinned back to light here too. */
+.collage-v2 .cv2-cols{color:#2b2e28}
+.collage-v2 .cv2-cols input,.collage-v2 .cv2-cols select,.collage-v2 .cv2-cols textarea{color:#2b2e28}
+.collage-v2 .cv2-cols .btn.ghost{color:#4a4e45;background:#f8f8f5}
+.collage-v2 .cv2-cols .font-chip{background:#fff;border-color:var(--line);color:#2c2f29}
+.collage-v2 .cv2-cols .font-chip .font-chip-name{color:#2c2f29}
+/* A8 · the media check: the footer badge and the relink popup (src/MediaCheckPanel.tsx).
+   The badge only exists when something is actually missing, and it is amber for a file the check
+   can offer a new home for, red for one it cannot — the difference between "relink it" and "go find
+   it again". */
+.media-badge{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 9px;border-radius:13px;border:1px solid #ecd9a8;background:#fff8e6;color:#8a6d1f;font:700 11px Manrope;cursor:pointer}
+.media-badge.found{border-color:#c9d8ae;background:#f2f7e7;color:#54702a}
+.media-badge svg{width:12px;height:12px}
+.media-check-backdrop{display:grid;place-items:center;padding:24px}
+.media-check{width:min(660px,94vw);max-height:min(78vh,720px);display:flex;flex-direction:column;background:#fbfbf9;border:1px solid #dcddd7;border-radius:12px;box-shadow:0 18px 48px #25282033;overflow:hidden}
+.media-check>header{display:flex;align-items:flex-start;gap:12px;padding:17px 19px 14px;border-bottom:1px solid #e7e7e2}
+.media-check>header h2{font:700 15px Manrope;margin:0}
+.media-check>header p{margin:3px 0 0;font-size:11px;color:#85877f}
+.media-check>header .icon-button{margin-left:auto}
+.media-check .notice{margin:14px 19px 0}
+.media-check-busy{display:flex;align-items:center;gap:7px;margin:14px 19px 0;color:#74776f;font-size:11px}
+.media-entries{list-style:none;margin:12px 0 0;padding:0 19px 6px;overflow:auto;flex:1}
+.media-entry{border:1px solid #e4e4de;border-radius:9px;background:#fff;padding:11px 12px;margin-bottom:10px}
+.media-entry-head{display:flex;align-items:center;gap:7px;font-size:12px}
+.media-entry-head svg{color:#a9822f;flex:none}
+.media-entry-head strong{font:700 12px Manrope}
+.media-entry-head span{margin-left:auto;font-size:9px;color:#9a9d95;white-space:nowrap}
+.media-entry-path{display:block;margin-top:6px;font-size:10px;color:#6d7068;word-break:break-all}
+.media-entry-reason{margin:4px 0 0;font-size:10px;color:#9a9d95}
+.media-entry-none{margin:8px 0 0;font-size:10px;color:#8a6d1f}
+.media-candidates{display:flex;flex-direction:column;gap:6px;margin-top:9px}
+.media-candidate{display:flex;align-items:center;gap:10px;text-align:left;border:1px solid #dfe3d5;background:#f8faf3;border-radius:7px;padding:7px 9px;cursor:pointer}
+.media-candidate:hover{border-color:#a8bf7f;background:#f2f7e7}
+.media-candidate.same{border-color:#c9dcae}
+.media-candidate-path{font-size:10px;color:#3f4438;word-break:break-all;flex:1;min-width:0}
+.media-candidate-meta{display:flex;align-items:center;gap:6px;font-size:9px;color:#85877f;white-space:nowrap}
+.media-candidate-meta em{display:inline-flex;align-items:center;gap:3px;font-style:normal;font-weight:700;color:#54702a}
+.media-check>footer{display:flex;align-items:center;gap:10px;padding:11px 19px;border-top:1px solid #e7e7e2;background:#f5f5f1}
+.media-check>footer>button:nth-child(3){margin-left:auto}
+.media-check>footer span{margin-left:auto;font-size:10px;color:#85877f}
+/* A6 · named slides and chapters (src/SlideIdentity.tsx, src/chapters.ts).
+   The name is the row's title, not a field that looks like a field: clicking it is how you rename a
+   slide, and it keeps looking like a label until you do. The chapter flag stays quiet until it is on
+   — a bookmark on every row would be decoration, one on the rows that export as chapters is a map. */
+.slide-identity{display:flex;align-items:center;gap:6px;min-width:0}
+.slide-name{flex:1;min-width:0;border:1px solid transparent;background:transparent;padding:2px 5px;border-radius:5px;font:600 12px Manrope;color:#2f3229;text-overflow:ellipsis;cursor:text}
+.slide-name:hover{border-color:#dcdcd4;background:#fff}
+.slide-name:focus{border-color:#9db86f;background:#fff;outline:none;box-shadow:0 0 0 2px #9db86f2e}
+.slide-name.named{color:#1f221a}
+.slide-name::placeholder{color:#8e9188;font-weight:600}
+.chapter-flag{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;flex:none;border:1px solid #dcdcd4;border-radius:6px;background:#fff;color:#b3b6ac;cursor:pointer}
+.chapter-flag:hover{border-color:#9db86f;color:#7c9a4c}
+.chapter-flag.on{border-color:#c9dcae;background:#f2f7e7;color:#54702a}
+.overview-segment-wrap.chapter-open{position:relative}
+.chapter-tick{position:absolute;left:-3px;top:-7px;z-index:3;display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;border-radius:50%;background:#54702a;color:#fff;border:1px solid #fbfbf9;pointer-events:auto;cursor:help}

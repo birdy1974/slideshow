@@ -3,6 +3,69 @@
 - do a thorough deep internet search to see if there are any more new photo animations possible in the "photo collage" for the photo to appear / disappear (also check within the existing transitions, if they can be used for individual photos). if the number of animations become too big propose a new interface/gui for the user. also provide a random option.
 for both items first give options before changing code
 
+- photo collage: **the second interface is in, and a photo can now decide four things for
+  itself.** `src/CollageEditorV2.tsx` is a separate popup for the same slide — the picture on
+  top, the photos in a strip under it, one four-boundary timing bar per photo in that same
+  order, and the picked photo's own settings beside them — mounted behind a remembered toggle
+  (`slideshow.collageEditorV2`, off by default) with a **New editor** / **Original editor**
+  button in each head, and it reuses `CollageSlideStage` rather than redrawing a preview, so
+  "the same preview" is literal. Both interfaces share `collageCore.ts` and
+  `CollageLaneMath.ts` (`COLLAGE_BG_FITS` moved into the core so there is one table). On the
+  photo itself: **opacity** (`colorchannelmixer=aa=`, before the shadow split, so a
+  half-visible photo casts a half-visible shadow), **flop / flip** (`hflip`/`vflip` between the
+  crop and the scale, so the mat, the frame and the mask stay upright around a turned picture;
+  the preview folds it into `scaleX(±1)` plus a half turn), **hide** (every overlay of that
+  sprite refused with `enable='lt(t,0)'`, and a hidden photo no longer holds the slide open),
+  **lock** (editor state: the save gates keep it, the render never reads it), a **caption** —
+  one line painted on the sprite right after the mat is padded, so it arrives, dims, fades and
+  is masked with its picture, and in the preview it is a child of the mat and needs no
+  per-frame code. Its face is chosen with the app's own **font picker** rather than a text
+  box — every bundled family drawn in itself, searchable — and the chip shows the *result* of
+  the chain `caption → slide → default` that `caption_fontfile()` walks in the MP4, so the name
+  the person reads is the file the render opens; a **slide's** button writes the override away
+  again. `CaptionFontTest` holds the wiring and the claim the picker makes (every family in
+  `registry/fonts.json` resolves to a real file) — and **depth / Ken Burns / sway** as tri-state per-photo switches (an
+  explicit `false` is kept, because it is an answer to the pile, not a default). The last
+  change here is to the **transition handle**: the join hangs an outgoing handle off every
+  slide for the xfade to dissolve with, and for a collage those frames were bare background —
+  a crossfade out of a mosaic faded from an empty frame. `collage_graph` now derives that
+  handle and lets *unauthored* departures drift into it; a photo with its own `leave`/`until`
+  still ends to the millisecond, the slide's length is unchanged, and a slide rendered without
+  a handle produces exactly the bytes it did before. New tests: `test_collage_photo_extras.py`
+  (13), `test_collage_photo_captions.py` (27 — including a node twin against `captionLayout()`
+  and two FFmpeg renders that count the ink: 0 dark pixels on an uncaptioned mat, 1177 on a
+  captioned one, in the band under the picture). Details in `docs/photo-collage.md`
+  ("What a single photo can decide for itself").
+
+- is there any new functionality in fotomagico (https://fotomagico.com/manual/?v=6&l=en)
+  app that we can integrate in our slideshow application? first investigate and advise
+  before changing the code. **Advised, no code changed.** Went through the manual's guides
+  and reference pages (layer animation, finetuning timing, audio, masks, effects, chapters,
+  snippets, maps, the stage and storyboard, and the Animation / Audio Marker / Narration /
+  Missing Files assistants) and diffed every feature against this branch —
+  `docs/fotomagico-6-feature-options.md`. The headline is that most of the list is *not* a
+  gap: FotoMagico is a stage compositor of authored start/finish keyframes and we are a
+  generative cascade, and on the raw controls we are ahead (133 GL ports plus native
+  `xfade` with per-parameter editors and `cubic-bezier` easing **on the transition
+  itself**, 72 text effects with per-word and per-character splits against its "fade in at
+  start, fade out at finish", beat-synced arrival against its "Continue: At Audio Marker",
+  ducking envelopes and transition-tied audio fades already in `renderer.py`). What is
+  worth taking is eight small **affordances** (Tier A: name the motion curve the engine
+  already knows, an "Ends at" destination, a draggable fix-point on the stage, Match/Copy
+  generalising the look-steal, split-at-playhead, named slides plus MP4 chapter atoms,
+  scrolling credits and a ticker, and a missing-media pre-flight that extends
+  `diagnostics.py`), then a Tier B (effects as a stack, Film/Video looks, blend modes,
+  image masks off the existing `alphamerge` path, snapping, a bulk Animation Assistant,
+  three audio lanes, a marker studio, multi-slide snippets). And three deliberate
+  refusals with substitutes: **map slides** become a route drawn on the user's own map
+  picture with pins from EXIF GPS — no tile licence, no network egress from the NAS;
+  **AI point-of-interest** becomes classical luminance/edge saliency, no bundled model;
+  **background removal** is skipped outright (170 MB of weights on a DS918+). Also flagged
+  two habits rather than features: the manual states the *audio* consequence of every
+  transition type (our registry has no audio field, and `soundtrack_fade_window()` ignores
+  which transition sits in the handle), and it puts its warnings *in the storyboard*
+  instead of a dialog, where we currently answer with a 422 after Render.
+
 
 2026-10-09
 - 

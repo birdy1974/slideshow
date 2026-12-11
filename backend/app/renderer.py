@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .colour import SCALE_COLOUR, TIMELINE_COLOUR_ARGS, TIMELINE_COLOURSPACE  # noqa: F401
+from .chapters import chapter_marks, ffmetadata
 from .collage import bg_blur_radius, bg_fit_filter, collage_background, collage_graph, collage_inputs, normalize_collage
 from .config import Settings
 from .database import Database, utcnow
@@ -412,6 +413,14 @@ def _slide_stage_label(item: dict[str, Any], index: int, total: int) -> str:
     always contains the slide number — the single most useful field when a
     render fails on one clip.
     """
+    named = _short_label(str(item.get("title") or "").strip(), 32)
+    if named:
+        # A6: a slide somebody named is announced by that name. The number stays in front, because
+        # it is still what locates the clip when a render fails on one.
+        # a photo or movie is still worth locating by path; a generated frame has no file, and
+        # "Generated frame/Text frame" after somebody's own name is noise, not information
+        via = _ui_path(item) if item.get("type") not in ("title", "collage") else ""
+        return f"{index + 1}/{total}: {named} — {via}" if via and via != named else f"{index + 1}/{total}: {named}"
     name = str(item.get("name") or item.get("path") or "slide")
     if item.get("type") in ("title", "collage"):
         text = str(item.get("text") or "").strip()
@@ -2791,6 +2800,15 @@ class Renderer:
         # Transition specs per gap (include easing/params/reverse). We keep resolved names for fallback logging but build filter via build_transition_xfade.
         xfade_names = [self.resolve_xfade(str(media[index].get("transition", "Fade"))) for index in range(len(media) - 1)]
         total_duration = sum(durations) + sum(transitions)
+        # When each slide begins in the finished file. The movie-audio delays below and A6's chapter
+        # marks are both written from this one list, so a chapter boundary cannot land anywhere
+        # other than the cut it is supposed to sit on.
+        starts: list[float] = []
+        _cursor = 0.0
+        for _index, _duration in enumerate(durations):
+            starts.append(_cursor)
+            _cursor += _duration + (transitions[_index] if _index < len(transitions) else 0.0)
+        chapters = chapter_marks(media, starts, durations, total_duration)
         progress(55, f"Composing timeline — {len(media)} slides, {len(transitions)} transitions")
         if kind == "preview":
             target_dir = self.settings.preview_dir
@@ -3088,11 +3106,6 @@ class Renderer:
 
             volume = max(0, min(1, float(project.get("soundtrack", {}).get("volume", 100)) / 100)) if soundtrack else 1
             envelopes: list[str] = []
-            starts: list[float] = []
-            cursor = 0.0
-            for index, duration in enumerate(durations):
-                starts.append(cursor)
-                cursor += duration + (transitions[index] if index < len(transitions) else 0.0)
             for index, _item in original_movies:
                 start_time = starts[index]
                 end_time = start_time + durations[index]
@@ -3186,6 +3199,14 @@ class Renderer:
         command = [self.settings.ffmpeg_bin, "-hide_banner", "-y", "-i", str(timeline), *audio_args]
         if audio_filter:
             command += ["-filter_complex", audio_filter]
+        if chapters:
+            # A6: chapters ride the pass that is already writing the file — `-c copy` stays a copy,
+            # so flagging a chapter costs a stream copy, not a re-encode. The input index is counted
+            # rather than assumed: the soundtrack and every movie with original audio are already
+            # ahead of it. With no slide flagged, nothing is added and the command is what it was.
+            chapter_file = work / "chapters.txt"
+            chapter_file.write_text(ffmetadata(chapters), encoding="utf-8")
+            command += ["-i", str(chapter_file), "-map_metadata", str(1 + audio_args.count("-i"))]
         command += ["-map", "0:v:0", *audio_map, "-c:v", "copy", "-t", format_ffmpeg_number(total_duration), "-movflags", "+faststart", str(output)]
         mux_stage = f"Finalizing MP4 — mux {format_ffmpeg_number(total_duration)}s video + {'soundtrack' if soundtrack else 'silence'}"
         try:

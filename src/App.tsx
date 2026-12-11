@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import {
+  Bookmark,
   Activity, AlertTriangle, ArrowDown, ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, CircleHelp,
   Clock3, Cpu, Download, Eraser, Eye, EyeOff, Film, FolderOpen, GripVertical, Image as ImageIcon,
   ImageOff, Info, LayoutGrid, List, ListVideo, Music2, Pause, Pencil, Play, Plus, RefreshCw, RotateCcw, RotateCw, Save,
@@ -15,9 +16,13 @@ import {
 import type { EtaSample, JobKind, RenderRate } from './renderEstimate'
 import type { MediaItem } from './mediaItem'
 import { animHasDirection, animLabelOf, animSpeed, ANIM_FAMILIES, COLLAGE_GEOM_CHOICES,
-  COLLAGE_LOOK_ENTRANCE_CHOICES, collageAnimRows, collageShuffle, COLLAGE_EXIT_ROWS, animHintOf, exitChoice, entranceLength, COLLAGE_REVEAL_CHOICES, COLLAGE_REVEAL_GEOM, isCollageReveal, revealMaskStyle, MAX_COLLAGE_PHOTOS, MOTION_AMOUNT_MAX, MOTION_AMOUNT_MIN, MOTION_DURATION_MAX, MOTION_DURATION_MIN, MOVE_RANGE, TURN_RANGE, COLLAGE_LOOK_ANIMS, COLLAGE_TARGET_MOTIONS, COLLAGE_TEMPLATES, bgBlurCssPx, bgFitStyle, cameraState, collageDuration, collageTemplate, defaultDelay, arrangementSlots, exitSpeed, frameBorderFrac, frameClipPath, freeDragCenter, freeFromDisplayed, matFilterCss, matHeight, normalizeCollage, photoDelay, photoFrame, photoShape, photoSize, photoStart, photoState, photoAnim, photoAspect, photoLookAnim, photoLookState, photoMatHeight, photoMotion, photoMove, photoTilt, photoTurnTo, writePhotoWindow, pinAnchor, placements, pointerAngle, rotateDragTilt, rotateKnobLift, scaleAllPhotoSizes, selectionAfterMove, selectionAfterRemove, setPhotoRot, setPhotoSize, slideLocalBeats, type CollageAnim, type CollageAnimFamily, type CollageAnimation,
-  type CollageBgFit, type CollageExit, type CollageFrameShape, type CollageLookAnim, type CollageMotion, type CollagePhoto, type CollageShape, type CollageSpec, type CollageStickers } from './collageCore'
+  COLLAGE_LOOK_ENTRANCE_CHOICES, collageAnimRows, collageShuffle, COLLAGE_EXIT_ROWS, animHintOf, exitChoice, entranceLength, COLLAGE_REVEAL_CHOICES, COLLAGE_REVEAL_GEOM, isCollageReveal, revealMaskStyle, MAX_COLLAGE_PHOTOS, MOTION_AMOUNT_MAX, MOTION_AMOUNT_MIN, MOTION_DURATION_MAX, MOTION_DURATION_MIN, MOVE_RANGE, TURN_RANGE, ZOOM_RANGE_MIN, ZOOM_RANGE_MAX, FOCUS_DEFAULT, COLLAGE_LOOK_ANIMS, COLLAGE_TARGET_MOTIONS, COLLAGE_SCALE_MOTIONS, COLLAGE_TEMPLATES, bgBlurCssPx, bgFitStyle, cameraState, collageDuration, collageTemplate, defaultDelay, arrangementSlots, exitSpeed, exitTotal, frameBorderFrac, frameClipPath, freeDragCenter, freeFromDisplayed, matFilterCss, matHeight, normalizeCollage, photoDelay, photoFrame, photoShape, photoSize, photoStart, photoState, photoAnim, photoAspect, photoLookAnim, photoLookState, photoMatHeight, photoMotion, photoMove, photoTilt, photoTurnTo, photoZoomTo, photoFocus, photoEnd, hasFocus, focusShift, pinAnchor, placements, pointerAngle, rotateDragTilt, rotateKnobLift, scaleAllPhotoSizes, selectionAfterMove, selectionAfterRemove, setPhotoRot, setPhotoSize, slideLocalBeats, type CollageAnim, type CollageAnimFamily, type CollageAnimation,
+  writePhotoWindow,
+  captionFontFamily, captionLayout, COLLAGE_BG_FITS, lastPhotoGone, photoCaption, photoHidden, photoEdges, type CollageCaption, type CollageBgFit, type CollageExit, type CollageFrameShape, type CollageLookAnim, type CollageMotion, type CollagePhoto, type CollageShape, type CollageSpec, type CollageStickers } from './collageCore'
 import { MovieEditor, movieIsTrimmed, movieKeptLabel } from './MovieEditor'
+import { CollageEditorV2 } from './CollageEditorV2'
+import { CollageMatchPanel } from './CollageMatchPanel'
+import { applySplitPlan, planSplit, SPLIT_MIN } from './slideSplit'
 import { MovieBlurBackdrop, movieBackgroundOf, movieFrameStyle } from './movieFrame'
 import { FILMSTRIP_CELLS, captureFilmstrip, movieFilmstripUrl, moviePreviewUrl, serverMovieDuration } from './filmstrip'
 import { PictureLookDefs, PictureLookEditor } from './PictureLookEditor'
@@ -55,6 +60,10 @@ import type { RandomScope } from './transitionControls'
 import { EASING_DEFAULT, getGLParams, isGLTransition, transitionPreviewUrl, transitionSymbol } from './transitionCatalog'
 import { uploadFile, isUploadableFile, type UploadItem, type UploadsStatus } from './uploads'
 import { THUMB_STALL_MS, isThumbnailFile, reserveThumbnailSlot, watchViewportOnce } from './mediaThumbs'
+import { MediaCheckPanel } from './MediaCheckPanel'
+import { SlideIdentity } from './SlideIdentity'
+import { chapterMarks, formatChapterTime, slideTitle } from './chapters'
+import { applyRelink, checkMedia, type MediaCandidate, type MediaEntry, type MediaReport } from './mediaCheck'
 import { PopupBackdrop, useEscapeToClose, useLayer } from './layers'
 import { CollageArrangementThumb } from './CollageArrangementThumb'
 import { CollageTimingLanes } from './CollageTimingLanes'
@@ -638,6 +647,8 @@ function rotationStyle(rotation: number | undefined, base?: React.CSSProperties)
 
 type AudioTrack = {
   id: number; name: string; path: string; duration: string; color: string;
+  // Remembered from the library listing, for the media check's relink rule — see MediaItem.bytes.
+  bytes?: number; modified?: number;
   // Per-track edit (seconds): keep only [trimStart, trimEnd) of the file and
   // ramp the volume at the kept region's edges. All optional; missing = whole file.
   trimStart?: number; trimEnd?: number; fadeIn?: number; fadeOut?: number;
@@ -1508,6 +1519,14 @@ function App() {
   const [defaultStack, setDefaultStack] = useState<TextFxLayer[]>(() => defaultTextFx())
   const [defaultTextY, setDefaultTextY] = useState(72)
   const [showTextStyles, setShowTextStyles] = useState(false)
+  // A8's pre-flight (src/mediaCheck.ts ↔ backend/app/diagnostics.py). The report is about the
+  // project that is *loaded*, so it is asked once per load and again after every relink; the badge
+  // stays out of the way while nothing is missing. `mediaCheckNonce` is the only reason a check
+  // runs — bumping it says "look again at whatever the storyline holds now".
+  const [mediaReport, setMediaReport] = useState<MediaReport | null>(null)
+  const [mediaChecking, setMediaChecking] = useState(false)
+  const [showMediaCheck, setShowMediaCheck] = useState(false)
+  const [mediaCheckNonce, setMediaCheckNonce] = useState(0)
   const [editingTextFrame, setEditingTextFrame] = useState<number | null>(null)  // Id of a text frame created by "Add text frame" that has not been saved
   // yet: Cancel/close removes it again, only Done keeps it in the storyline.
   const [pendingTextFrame, setPendingTextFrame] = useState<number | null>(null)
@@ -1525,6 +1544,17 @@ function App() {
   // Photo picker opened from the collage editor: chosen files are appended to
   // the edited collage instead of the storyline.
   const [collagePickerFor, setCollagePickerFor] = useState<number | null>(null)
+  // Two collage interfaces, one slide. `CollageEditorV2` keeps the preview, the photos and
+  // one timing bar per photo in a single column and puts the picked photo's own settings
+  // beside them; `CollageEditor` is the long-form popup the app has always shipped. Both
+  // edit the same spec with the same write protocol, so switching loses nothing — a slide
+  // saved by one opens in the other. Off by default until it has earned its place.
+  const [collageEditorV2, setCollageEditorV2] = useState(() => {
+    try { return window.localStorage.getItem('slideshow.collageEditorV2') === '1' } catch { return false }
+  })
+  useEffect(() => {
+    try { window.localStorage.setItem('slideshow.collageEditorV2', collageEditorV2 ? '1' : '0') } catch { /* private mode */ }
+  }, [collageEditorV2])
   // Background-picture picker opened from the collage editor: the chosen
   // image becomes the slide's background instead of joining the photo set.
   const [bgPickerFor, setBgPickerFor] = useState<number | null>(null)
@@ -1587,6 +1617,9 @@ function App() {
   // Estimated timeline using the same clamped transition rules the renderer
   // applies, so the on-screen total can never drift or go negative.
   const timeline = useMemo(() => timelineModel(media), [media])
+  // A6 (src/chapters.ts): where the exported MP4 will put its chapter atoms. Computed from the very
+  // timeline model the ruler is laid out with, so a tick cannot land away from the cut it names.
+  const chapters = useMemo(() => chapterMarks(media, timeline.starts, timeline.durations, timeline.total), [media, timeline])
   const total = timeline.total
   const audioFadeTooLong = audioFade && audioTracks.length > 0 && total > 0 && audioFadeDuration + audioFadeTail > total
   const audioTotalSeconds = useMemo(() => audioTracks.reduce((sum, track) => sum + trackKeptSeconds(track), 0), [audioTracks])
@@ -1764,6 +1797,9 @@ function App() {
     // Projects saved before the defaults existed simply keep the built-in values.
     setGlobalSlideDuration(clampSlideDefault(saved.defaults?.slideSeconds))
     setGlobalDuration(clampTransitionDefault(saved.defaults?.transitionSeconds))
+    // A8: the project a person opened is the one whose volume may have moved. Asked after the
+    // state has settled (the nonce effect runs on the next render), never on the starter demo.
+    setMediaCheckNonce(value => value + 1)
   }
   useEffect(()=>{
     const restore=async()=>{try{
@@ -1777,6 +1813,29 @@ function App() {
 
   const notify = (message: string) => { setToast(message); window.setTimeout(() => setToast(''), message.includes('\n') ? 12000 : 3500) }
   const audioPreview = useAudioPreview(message => notify(message))
+  const runMediaCheck = () => {
+    setMediaChecking(true)
+    const project = { media, soundtrack: { tracks: audioTracks } }
+    checkMedia(project)
+      .then(report => {
+        setMediaReport(report)
+        if (report.missing) notify(`${report.missing} file${report.missing === 1 ? '' : 's'} in this project ${report.missing === 1 ? 'is' : 'are'} no longer where they were — see the media check`)
+      })
+      .catch(() => setMediaReport(null))
+      .finally(() => setMediaChecking(false))
+  }
+  // Only ever after a load or a relink: a check walks the volumes when something is missing, and
+  // the storyline changes on every drag.
+  useEffect(() => { if (mediaCheckNonce) runMediaCheck() }, [mediaCheckNonce])  // eslint-disable-line react-hooks/exhaustive-deps
+  const relinkMedia = (entry: MediaEntry, candidate: MediaCandidate) => {
+    const patched = applyRelink({ media, soundtrack: { tracks: audioTracks } }, entry, candidate,
+      path => mediaFileUrl(mediaRootFromPath(path, entry.kind === 'movie' ? 'videos' : 'photos'), path))
+    if (!patched) { notify('That slide no longer names this file — check the media list again'); return }
+    setMedia(patched.media as MediaItem[])
+    if (entry.slide === null) setAudioTracks(patched.soundtrack.tracks as AudioTrack[])
+    notify(`Relinked to ${candidate.path}`)
+    setMediaCheckNonce(value => value + 1)
+  }
   /**
    * The project name and the output filename are one name. Typing in the header
    * renames the file too (through `safeFilename`, which only touches characters
@@ -2158,6 +2217,9 @@ function App() {
       }
       additions.push({
         id: Date.now() + index, name: file.name, path: file.path, src,
+        // remembered for the media check's relink rule (src/mediaCheck.ts)
+        bytes: Number.isFinite(Number(file.size)) ? Number(file.size) : undefined,
+        modified: Number.isFinite(Number(file.modified)) ? Number(file.modified) : undefined,
         type: file.kind as 'image' | 'video', duration,
         effect: 'None',
         transition: 'Fade', transitionTime: transitionSeconds,
@@ -2303,6 +2365,63 @@ function App() {
       return next
     })
   }
+  // A5 — split a slide at a moment. On a plain picture this is a duration edit; on a collage it
+  // is a re-timing, and the re-timing is `slideSplit`'s business (see that file): every photo's
+  // window is written down as the authored `at`/`leave`/`until` it already evaluated to, so the
+  // two halves add up to the show that was there instead of each re-deriving its own.
+  const splitItem = (id: number, at?: number) => {
+    const item = media.find(x => x.id === id)
+    if (!item) return
+    if (item.type === 'video') { notify('Splitting a movie is not on the menu yet — trim it in the movie editor instead'); return }
+    if (item.karaoke?.words?.length) { notify('A word-timed caption cannot be split: re-time it in the karaoke editor first'); return }
+    const spec = item.collage
+    const photos = spec?.photos ?? []
+    const total = Math.max(0.4, Number(item.duration) || 0, photos.length ? lastPhotoGone(spec as CollageSpec) : 0)
+    const round2 = (v: number) => Math.round(v * 100) / 100
+    let cut = round2(at ?? total / 2)
+    let moved = false
+    let halves: { left: CollagePhoto[]; right: CollagePhoto[] } | null = null
+    if (photos.length) {
+      const windows = photos.map((_p, i) => photoHidden(spec as CollageSpec, i) ? null : photoEdges(spec as CollageSpec, i))
+      const plan = planSplit(windows, total, cut)
+      if (plan.impossible) { notify('Nothing to split here — one half would be an empty slide'); return }
+      cut = plan.cut
+      moved = plan.moved
+      halves = applySplitPlan(photos, plan)
+    } else {
+      cut = Math.min(Math.max(cut, SPLIT_MIN), Math.max(SPLIT_MIN, total - SPLIT_MIN))
+    }
+    const leftWindow = (start: number, end: number) => [Math.min(start, cut), Math.min(Math.max(end, 0), cut)]
+    const rightWindow = (start: number, end: number) => [Math.max(0, start - cut), Math.max(0, end - cut)]
+    const [lStart, lEnd] = leftWindow(Number(item.textStart) || 0, Number(item.textEnd) || 0)
+    const [rStart, rEnd] = rightWindow(Number(item.textStart) || 0, Number(item.textEnd) || 0)
+    const half = (base: MediaItem, which: 'left' | 'right'): MediaItem => {
+      const taken = halves ? (which === 'left' ? halves.left : halves.right) : null
+      return {
+        ...base,
+        duration: round2(which === 'left' ? cut : total - cut),
+        textStart: round2(lStart), textEnd: round2(lEnd),
+        collage: taken && spec ? { ...spec, photos: taken } : base.collage,
+      }
+    }
+    const left = half(item, 'left')
+    // the join is a cut: this app has no "cut" in its transition list, and the render clamps every
+    // join to its own floor, so the floor IS a cut — the name is kept, the seconds are not
+    const right = { ...half(cloneItem(item, Date.now() + 1), 'right'),
+                    textStart: round2(rStart), textEnd: round2(rEnd),
+                    transitionTime: MIN_TRANSITION_SECONDS }
+    setMedia(items => {
+      const index = items.findIndex(x => x.id === id)
+      if (index < 0) return items
+      return [...items.slice(0, index), left, right, ...items.slice(index + 1)]
+    })
+    setSelectedIds([right.id])
+    notify(moved ? `Split at ${cut.toFixed(2)}s — the cut moved off an animation in the way`
+      : `Split at ${cut.toFixed(2)}s`)
+  }
+  /** Whether a slide can be halved at all: two pieces of at least a fifth of a second each. */
+  const canSplit = (item: MediaItem | undefined) => !!item && item.type !== 'video'
+    && !item.karaoke?.words?.length && (Number(item.duration) || 0) >= SPLIT_MIN * 2
   const copyItems = (ids: number[], mode: 'cut' | 'copy') => {
     const items = media.filter(x => ids.includes(x.id)).map(x => ({ ...x }))
     if (!items.length) return
@@ -2732,7 +2851,10 @@ function App() {
         <button type="button" onClick={() => jumpTo('section-render')}>Ready to generate</button>
         <button className={activeTab === 'renders' ? 'active' : ''} onClick={() => setActiveTab('renders')}><ListVideo size={16}/> Render queue <span className="count">1</span></button>
       </nav>
-      <div className="top-actions"><span className={`system-ok ${backendOnline?'':'offline'}`}><i/> {backendOnline?'Backend ready':'Backend offline'}</span><button className="icon-button" title="Help"><CircleHelp size={18}/></button></div>
+      <div className="top-actions"><span className={`system-ok ${backendOnline?'':'offline'}`}><i/> {backendOnline?'Backend ready':'Backend offline'}</span>{mediaReport && mediaReport.missing > 0 && <button type="button" className={`media-badge ${mediaReport.recoverable ? 'found' : 'lost'}`}
+        onClick={() => setShowMediaCheck(true)}
+        title={`${mediaReport.missing} file${mediaReport.missing === 1 ? '' : 's'} this project needs cannot be opened${mediaReport.recoverable ? ` · ${mediaReport.recoverable} can be relinked` : ''}`}>
+        <AlertTriangle size={12}/>{mediaReport.missing} missing</button>}<button className="icon-button" title="Help"><CircleHelp size={18}/></button></div>
     </header>
 
     {activeTab === 'renders' ? <RenderQueue projectId={projectId} onBack={() => setActiveTab('editor')} /> : <main>
@@ -2766,7 +2888,10 @@ function App() {
               const lineStart = timeline.starts[firstIndex] ?? 0
               const lineEnd = (timeline.starts[lastIndex] ?? 0) + (timeline.durations[lastIndex] ?? 0)
               const lineDuration = lineEnd - lineStart
-              return <div className={`timeline-line ${line.video ? 'video-line' : ''}`} key={lineIndex}><div className={`line-number ${line.video ? 'video' : ''}`} title={line.video ? 'Video row — movies are kept on their own row in story order' : undefined}>{lineIndex + 1}{line.video && <Video size={10}/>}</div><div className="line-content" style={{width: `calc(${timelineZoom * 100}% - 18px)`}}><div className="text-track">{line.items.map(item => <div className="text-lane" key={item.id} style={{flexGrow:item.duration}}><TimelineTextBox item={item} update={change=>patch(item.id,change)} selected={selectedTextTransitions} onSelect={edge=>toggleTextTransition(item.id,edge)} onEdit={item.type === 'title' ? () => openFrameEditor(item) : () => setEditingPictureText(item.id)}/></div>)}</div><div className="overview-track">{line.items.map(item => { const index=media.findIndex(x => x.id===item.id); const thumb = itemThumbUrl(item); return <div className="overview-segment-wrap" key={item.id} style={{flexGrow: item.duration}}><div draggable onDragStart={() => setDraggedId(item.id)} onDragEnd={() => setDraggedId(null)} onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); dropOn(item.id); }} onDoubleClick={() => item.type === 'title' && openFrameEditor(item)} className={`overview-clip ${draggedId === item.id ? 'dragging' : ''} ${selectedIds.includes(item.id) ? 'selected' : ''} ${item.type === 'title' ? 'title-clip' : ''} ${item.type === 'video' ? 'movie-clip' : ''}`} style={item.type==='title'?frameBackgroundStyle(item):undefined} onContextMenu={e => openItemContextMenu(e, item)}>{item.type === 'video' ? <MovieStrip item={item} onClick={e => { e.stopPropagation(); openMediaLightbox(item) }} onPointerDown={e => e.stopPropagation()} /> : <MediaThumb item={item} onClick={e => { e.stopPropagation(); openMediaLightbox(item) }} onPointerDown={e => e.stopPropagation()} />}{item.type === 'title' && <button type="button" className="clip-frame-edit" title={isCollageItem(item) ? `Edit collage · ${item.collage?.photos.length} photos · ${item.duration}s` : `Edit text frame · “${item.text}” · ${item.duration}s`} aria-label={isCollageItem(item) ? 'Edit collage' : 'Edit text frame'} onClick={e => { e.preventDefault(); e.stopPropagation(); openFrameEditor(item) }} onPointerDown={e => e.stopPropagation()}><Pencil size={11}/></button>}{item.type !== 'title' && thumb ? <button type="button" className="clip-zoom" title="View" onClick={e => { e.preventDefault(); e.stopPropagation(); openMediaLightbox(item) }} onPointerDown={e => e.stopPropagation()}><ZoomIn size={11}/></button> : null}<button className="clip-select" title="Select clip" onClick={() => toggleSelected(item.id)}><span>{selectedIds.includes(item.id) && <Check size={10}/>}</span></button>{item.type !== 'title' && item.text.trim() !== '' && <button type="button" className={`clip-text-toggle ${item.textEnabled === false ? 'off' : ''}`} title={item.textEnabled === false ? 'Text is hidden on this picture — click to show it' : 'Text is shown on this picture — click to hide it'} onClick={e => { e.preventDefault(); e.stopPropagation(); patch(item.id, { textEnabled: item.textEnabled === false }) }} onPointerDown={e => e.stopPropagation()}>{item.textEnabled === false ? <EyeOff size={11}/> : <Eye size={11}/>}</button>}<span>{String(index + 1).padStart(2,'0')} · {item.name}</span><small>{item.duration}s</small></div>{index < media.length - 1 && <button title={`${item.transition}${item.transitionEasing && item.transitionEasing!=='linear' ? ' · '+item.transitionEasing : ''}${item.transitionReverse ? ' · reverse':''} · ${item.transitionTime}s`} onClick={() => setTransitionPreviewId(item.id)} className={`transition-marker ${selectedTransitions.includes(item.id) ? 'selected' : ''} ${isGLTransition(item.transition)?'gl':''}`}><i>{transitionSymbol(item.transition)}</i><strong>{timelineZoom >= 1 ? item.transition.replace('GL · ','').replace('GLSL · ','') : ''}</strong><b>{item.transitionTime}s</b>{item.transitionEasing && item.transitionEasing!=='linear' ? <em>{item.transitionEasing}</em>:null}</button>}</div>})}</div><TimelineRuler start={lineStart} duration={lineDuration} zoom={timelineZoom} audioLength={lineIndex === timelineLines.length - 1 && audioTracks.length > 0 ? formatTimecode(audioTotalSeconds) : undefined}/></div></div>
+              return <div className={`timeline-line ${line.video ? 'video-line' : ''}`} key={lineIndex}><div className={`line-number ${line.video ? 'video' : ''}`} title={line.video ? 'Video row — movies are kept on their own row in story order' : undefined}>{lineIndex + 1}{line.video && <Video size={10}/>}</div><div className="line-content" style={{width: `calc(${timelineZoom * 100}% - 18px)`}}><div className="text-track">{line.items.map(item => <div className="text-lane" key={item.id} style={{flexGrow:item.duration}}><TimelineTextBox item={item} update={change=>patch(item.id,change)} selected={selectedTextTransitions} onSelect={edge=>toggleTextTransition(item.id,edge)} onEdit={item.type === 'title' ? () => openFrameEditor(item) : () => setEditingPictureText(item.id)}/></div>)}</div><div className="overview-track">{line.items.map(item => { const index=media.findIndex(x => x.id===item.id); const thumb = itemThumbUrl(item); return <div className={`overview-segment-wrap ${item.chapter ? 'chapter-open' : ''}`} key={item.id} style={{flexGrow: item.duration}}>{item.chapter && (() => {
+                    const mark = chapters.find(chapter => chapter.index === index)
+                    return <span className="chapter-tick" title={mark ? `Chapter “${mark.title}” · ${formatChapterTime(mark.start)}–${formatChapterTime(mark.end)}` : `Chapter “${slideTitle(item, index)}”`} aria-label={`Chapter ${slideTitle(item, index)}`}><Bookmark size={9}/></span>
+                  })()}<div draggable onDragStart={() => setDraggedId(item.id)} onDragEnd={() => setDraggedId(null)} onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); dropOn(item.id); }} onDoubleClick={() => item.type === 'title' && openFrameEditor(item)} className={`overview-clip ${draggedId === item.id ? 'dragging' : ''} ${selectedIds.includes(item.id) ? 'selected' : ''} ${item.type === 'title' ? 'title-clip' : ''} ${item.type === 'video' ? 'movie-clip' : ''}`} style={item.type==='title'?frameBackgroundStyle(item):undefined} onContextMenu={e => openItemContextMenu(e, item)}>{item.type === 'video' ? <MovieStrip item={item} onClick={e => { e.stopPropagation(); openMediaLightbox(item) }} onPointerDown={e => e.stopPropagation()} /> : <MediaThumb item={item} onClick={e => { e.stopPropagation(); openMediaLightbox(item) }} onPointerDown={e => e.stopPropagation()} />}{item.type === 'title' && <button type="button" className="clip-frame-edit" title={isCollageItem(item) ? `Edit collage · ${item.collage?.photos.length} photos · ${item.duration}s` : `Edit text frame · “${item.text}” · ${item.duration}s`} aria-label={isCollageItem(item) ? 'Edit collage' : 'Edit text frame'} onClick={e => { e.preventDefault(); e.stopPropagation(); openFrameEditor(item) }} onPointerDown={e => e.stopPropagation()}><Pencil size={11}/></button>}{item.type !== 'title' && thumb ? <button type="button" className="clip-zoom" title="View" onClick={e => { e.preventDefault(); e.stopPropagation(); openMediaLightbox(item) }} onPointerDown={e => e.stopPropagation()}><ZoomIn size={11}/></button> : null}<button className="clip-select" title="Select clip" onClick={() => toggleSelected(item.id)}><span>{selectedIds.includes(item.id) && <Check size={10}/>}</span></button>{item.type !== 'title' && item.text.trim() !== '' && <button type="button" className={`clip-text-toggle ${item.textEnabled === false ? 'off' : ''}`} title={item.textEnabled === false ? 'Text is hidden on this picture — click to show it' : 'Text is shown on this picture — click to hide it'} onClick={e => { e.preventDefault(); e.stopPropagation(); patch(item.id, { textEnabled: item.textEnabled === false }) }} onPointerDown={e => e.stopPropagation()}>{item.textEnabled === false ? <EyeOff size={11}/> : <Eye size={11}/>}</button>}<span>{String(index + 1).padStart(2,'0')} · {item.name}</span><small>{item.duration}s</small></div>{index < media.length - 1 && <button title={`${item.transition}${item.transitionEasing && item.transitionEasing!=='linear' ? ' · '+item.transitionEasing : ''}${item.transitionReverse ? ' · reverse':''} · ${item.transitionTime}s`} onClick={() => setTransitionPreviewId(item.id)} className={`transition-marker ${selectedTransitions.includes(item.id) ? 'selected' : ''} ${isGLTransition(item.transition)?'gl':''}`}><i>{transitionSymbol(item.transition)}</i><strong>{timelineZoom >= 1 ? item.transition.replace('GL · ','').replace('GLSL · ','') : ''}</strong><b>{item.transitionTime}s</b>{item.transitionEasing && item.transitionEasing!=='linear' ? <em>{item.transitionEasing}</em>:null}</button>}</div>})}</div><TimelineRuler start={lineStart} duration={lineDuration} zoom={timelineZoom} audioLength={lineIndex === timelineLines.length - 1 && audioTracks.length > 0 ? formatTimecode(audioTotalSeconds) : undefined}/></div></div>
             })}</div>
 
             {selectedTransitions.length > 0 && <TransitionInspector count={selectedTransitions.length} first={media.find(x => x.id === selectedTransitions[0])} onPatch={inspectorPatch => setMedia(items => items.map(item => selectedTransitions.includes(item.id) ? { ...item, ...inspectorPatch } : item))} onTime={updateSelectedTransitionTimes} onClear={() => setSelectedTransitions([])} onOpenGallery={() => setShowTransitionGallery(true)}/>}
@@ -2794,7 +2919,7 @@ function App() {
                   <div className="thumb-column">
                   <div className={`thumb ${item.type === 'title' ? 'title-thumb' : ''} ${item.type !== 'title' && thumb ? 'thumb-open' : ''}`} style={item.type==='title'?frameBackgroundStyle(item):undefined} onClick={e => { e.stopPropagation(); openMediaLightbox(item) }} title={item.type === 'title' ? 'Preview this text frame' : 'View'}>{item.type === 'title' ? <TitleClipFace item={item} /> : <MediaThumb item={item} />}{item.type === 'image' && item.effect === 'None' && <button type="button" className="thumb-effect off" title="No motion on this photo — click to add a Ken Burns effect" onClick={e => { e.preventDefault(); e.stopPropagation(); setEffectPicker(effectPicker === item.id ? null : item.id) }} onPointerDown={e => e.stopPropagation()}><Move size={10}/></button>}{item.type === 'image' && item.effect !== 'None' && <button type="button" className={`thumb-effect ${isKenBurns(item.effect) && Math.abs(kenBurnsZoomOf(item) - KEN_BURNS_DEFAULT_ZOOM) > 0.001 ? 'custom' : ''}`} title={`Motion: ${item.effect}${isKenBurns(item.effect) ? ` · strength ${Math.round((kenBurnsZoomOf(item) - 1) * 100)} %` : ''} — click to change`} onClick={e => { e.preventDefault(); e.stopPropagation(); setEffectPicker(effectPicker === item.id ? null : item.id) }} onPointerDown={e => e.stopPropagation()}><Move size={10}/><span>{shortEffect(item.effect)}</span></button>}{item.type === 'video' && <span><Video size={12}/> {formatClock(item.duration)}</span>}{item.type === 'title' && <button type="button" className="thumb-edit" title={isCollageItem(item) ? `Edit collage · ${item.collage?.photos.length} photos · ${item.duration}s` : `Edit text frame · “${item.text}” · ${item.duration}s`} aria-label={isCollageItem(item) ? 'Edit collage' : 'Edit text frame'} onClick={e => { e.preventDefault(); e.stopPropagation(); openFrameEditor(item) }} onPointerDown={e => e.stopPropagation()}><Pencil size={10}/><span>Edit</span></button>}{item.type !== 'title' && <button type="button" className={`thumb-look ${hasLook(item) ? 'on' : ''}`} title={hasLook(item) ? `Picture look: ${lookSummary(item)} — click to change` : 'Add a filter or effect to this clip'} onClick={e => { e.preventDefault(); e.stopPropagation(); openLookEditor(item, 'filters') }} onPointerDown={e => e.stopPropagation()}><Sparkles size={10}/><span>{hasLook(item) ? lookLabel(item) : 'Filter'}</span></button>}{item.type !== 'title' && hasCrop(item) && <button type="button" className="thumb-look on" title={`Cut & crop: ${cropSummary(item)} — click to change`} onClick={e => { e.preventDefault(); e.stopPropagation(); openLookEditor(item, 'crop') }} onPointerDown={e => e.stopPropagation()}><CropIcon size={10}/><span>{cropLabel(item)}</span></button>}<PositionBadge index={index} count={media.length} onMove={pos => moveItemsToPosition([item.id], pos)} /></div>
                   </div>
-                  <div className="media-info"><strong>{item.name}</strong><span className="media-path">{item.path}{item.type === 'image' ? ' · photo' : item.type === 'video' ? ' · video' : ' · generated text frame'}</span>{item.type === 'image' && <div className="motion-inline" title={isKenBurns(item.effect) ? `Ken Burns: ${kenBurnsSummary(item)} — ⚙ opens strength and focus` : 'Ken Burns motion for this photo (default none)'}><Move size={10}/><select aria-label={`${item.name} Ken Burns motion`} className={isKenBurns(item.effect) ? 'on' : ''} value={item.effect} onChange={e => patch(item.id, { effect: e.target.value })}>{effects.filter(x => x !== 'Original motion').map(x => <option key={x} value={x}>{x === 'None' ? 'None' : shortEffect(x)}</option>)}</select>{isKenBurns(item.effect) && <button type="button" aria-label="Ken Burns strength and focus" title={`Strength ${Math.round((kenBurnsZoomOf(item) - 1) * 100)} % — click for strength and focus`} onClick={() => setEffectPicker(effectPicker === item.id ? null : item.id)}><Settings2 size={10}/>{Math.round((kenBurnsZoomOf(item) - 1) * 100)}%</button>}</div>}<div className="item-text-edit">{item.type !== 'title' && <button type="button" className={`text-toggle ${item.textEnabled === false ? 'off' : ''}`} title={item.textEnabled === false ? 'Text is hidden on this picture — click to show it and edit it here' : 'Text is shown on this picture — click to hide it'} onClick={() => patch(item.id, { textEnabled: item.textEnabled === false })}>{item.textEnabled === false ? <EyeOff size={13}/> : <Eye size={13}/>}</button>}{item.type !== 'title' && <button type="button" className="edit-picture-text-button" title={`Edit this picture's text style, visibility and timing · ${formatClock(normalizedTextTiming(item).textStart)}–${formatClock(normalizedTextTiming(item).textEnd)}`} onClick={event => { event.preventDefault(); event.stopPropagation(); setEditingPictureText(item.id) }} onPointerDown={event => event.stopPropagation()}><Pencil size={11}/> Edit</button>}{item.type !== 'title' && item.textEnabled === false ? null : <>{(() => { const chip = laneChip(item.textFx, 'in'); return <button className={`text-detail-transition ${detailTextEditor?.id===item.id&&detailTextEditor.edge==='enter'?'selected':''}`} title={`Text appears — ${chip.title}`} onClick={()=>setDetailTextEditor({id:item.id,edge:'enter'})}>{chip.symbol}{chip.more > 0 && <sup>+{chip.more}</sup>}</button> })()}<input value={item.text} placeholder="Add text…" onChange={e => patch(item.id,{text:e.target.value})}/>{(() => { const chip = laneChip(item.textFx, 'out'); return <button className={`text-detail-transition ${detailTextEditor?.id===item.id&&detailTextEditor.edge==='exit'?'selected':''}`} title={`Text disappears — ${chip.title}`} onClick={()=>setDetailTextEditor({id:item.id,edge:'exit'})}>{chip.symbol}{chip.more > 0 && <sup>+{chip.more}</sup>}</button> })()}</>}{item.type==='title'&&<button type="button" className="edit-frame-button" title={isCollageItem(item) ? `Edit this collage · ${item.collage?.photos.length} photos` : `Edit this text frame · “${item.text}” — colours, font, position and timing`} onClick={()=>openFrameEditor(item)}>{isCollageItem(item) ? 'Edit collage' : 'Edit frame'}</button>}</div><div className="item-duration" title="How long this slide stays on screen before the next one · default 5 sec"><Clock3 size={11}/><span>Slide duration</span><div className="clip-duration slide-duration"><NumberStepper value={item.duration} min={MIN_CLIP_SECONDS} step={0.5} ariaLabel={`${item.name} slide duration`} onChange={v => updateDuration(item.id, v)} /><span>sec</span></div></div>{detailTextEditor?.id===item.id&&item.textEnabled!==false&&(() => {
+                  <div className="media-info"><SlideIdentity item={item} index={index} onPatch={change => patch(item.id, change)} /><span className="media-path">{item.path}{item.type === 'image' ? ' · photo' : item.type === 'video' ? ' · video' : ' · generated text frame'}</span>{item.type === 'image' && <div className="motion-inline" title={isKenBurns(item.effect) ? `Ken Burns: ${kenBurnsSummary(item)} — ⚙ opens strength and focus` : 'Ken Burns motion for this photo (default none)'}><Move size={10}/><select aria-label={`${item.name} Ken Burns motion`} className={isKenBurns(item.effect) ? 'on' : ''} value={item.effect} onChange={e => patch(item.id, { effect: e.target.value })}>{effects.filter(x => x !== 'Original motion').map(x => <option key={x} value={x}>{x === 'None' ? 'None' : shortEffect(x)}</option>)}</select>{isKenBurns(item.effect) && <button type="button" aria-label="Ken Burns strength and focus" title={`Strength ${Math.round((kenBurnsZoomOf(item) - 1) * 100)} % — click for strength and focus`} onClick={() => setEffectPicker(effectPicker === item.id ? null : item.id)}><Settings2 size={10}/>{Math.round((kenBurnsZoomOf(item) - 1) * 100)}%</button>}</div>}<div className="item-text-edit">{item.type !== 'title' && <button type="button" className={`text-toggle ${item.textEnabled === false ? 'off' : ''}`} title={item.textEnabled === false ? 'Text is hidden on this picture — click to show it and edit it here' : 'Text is shown on this picture — click to hide it'} onClick={() => patch(item.id, { textEnabled: item.textEnabled === false })}>{item.textEnabled === false ? <EyeOff size={13}/> : <Eye size={13}/>}</button>}{item.type !== 'title' && <button type="button" className="edit-picture-text-button" title={`Edit this picture's text style, visibility and timing · ${formatClock(normalizedTextTiming(item).textStart)}–${formatClock(normalizedTextTiming(item).textEnd)}`} onClick={event => { event.preventDefault(); event.stopPropagation(); setEditingPictureText(item.id) }} onPointerDown={event => event.stopPropagation()}><Pencil size={11}/> Edit</button>}{item.type !== 'title' && item.textEnabled === false ? null : <>{(() => { const chip = laneChip(item.textFx, 'in'); return <button className={`text-detail-transition ${detailTextEditor?.id===item.id&&detailTextEditor.edge==='enter'?'selected':''}`} title={`Text appears — ${chip.title}`} onClick={()=>setDetailTextEditor({id:item.id,edge:'enter'})}>{chip.symbol}{chip.more > 0 && <sup>+{chip.more}</sup>}</button> })()}<input value={item.text} placeholder="Add text…" onChange={e => patch(item.id,{text:e.target.value})}/>{(() => { const chip = laneChip(item.textFx, 'out'); return <button className={`text-detail-transition ${detailTextEditor?.id===item.id&&detailTextEditor.edge==='exit'?'selected':''}`} title={`Text disappears — ${chip.title}`} onClick={()=>setDetailTextEditor({id:item.id,edge:'exit'})}>{chip.symbol}{chip.more > 0 && <sup>+{chip.more}</sup>}</button> })()}</>}{item.type==='title'&&<button type="button" className="edit-frame-button" title={isCollageItem(item) ? `Edit this collage · ${item.collage?.photos.length} photos` : `Edit this text frame · “${item.text}” — colours, font, position and timing`} onClick={()=>openFrameEditor(item)}>{isCollageItem(item) ? 'Edit collage' : 'Edit frame'}</button>}</div><div className="item-duration" title="How long this slide stays on screen before the next one · default 5 sec"><Clock3 size={11}/><span>Slide duration</span><div className="clip-duration slide-duration"><NumberStepper value={item.duration} min={MIN_CLIP_SECONDS} step={0.5} ariaLabel={`${item.name} slide duration`} onChange={v => updateDuration(item.id, v)} /><span>sec</span></div></div>{detailTextEditor?.id===item.id&&item.textEnabled!==false&&(() => {
                     const phase = detailTextEditor.edge === 'enter' ? 'in' : 'out'
                     const lane = layersOf(item.textFx, phase)
                     return <div className="detail-transition-popover"><strong>{detailTextEditor.edge==='enter'?'Text appears':'Text disappears'}</strong>
@@ -2810,7 +2935,7 @@ function App() {
               })}
             </div>}
             <button className="add-strip" onClick={() => setShowBrowser(true)}><Plus size={17}/> Add photos or videos from mounted folders</button>
-            <div className="story-total"><Clock3 size={15}/><div><span>ESTIMATED TOTAL SLIDESHOW TIME</span><strong>{formatClock(total)}</strong></div><small>Includes media durations and transitions{hasOriginalMovieAudio ? ' · original movie audio crossfades are included' : ''}</small></div>
+            <div className="story-total"><Clock3 size={15}/><div><span>ESTIMATED TOTAL SLIDESHOW TIME</span><strong>{formatClock(total)}</strong></div><small>{chapters.length ? `${chapters.length} chapter${chapters.length === 1 ? '' : 's'} · ` : ''}Includes media durations and transitions{hasOriginalMovieAudio ? ' · original movie audio crossfades are included' : ''}</small></div>
           </section>
 
           <section className="panel audio-panel" id="section-soundtrack">
@@ -2847,6 +2972,7 @@ function App() {
       clipboard={clipboard} onClose={() => setContextMenu(null)}
       onEdit={() => { const item = media.find(x => x.id === contextMenu.ids[0]); if (!item) return; if (item.type === 'title') openFrameEditor(item); else if (item.type === 'video') setEditingMovieId(item.id); else setEditingPictureText(item.id) }}
       onDuplicate={() => duplicateItems(contextMenu.ids)}
+      onSplit={at => { const id = contextMenu.ids[0]; setContextMenu(null); splitItem(id, at) }}
       onCut={() => copyItems(contextMenu.ids, 'cut')}
       onCopy={() => copyItems(contextMenu.ids, 'copy')}
       onPaste={pasteItems}
@@ -2888,6 +3014,8 @@ function App() {
         }
       }} onClose={() => setCollageLook(null)} />
     })()}
+    {showMediaCheck && <MediaCheckPanel report={mediaReport} busy={mediaChecking}
+      onRelink={relinkMedia} onRecheck={() => setMediaCheckNonce(value => value + 1)} onClose={() => setShowMediaCheck(false)} />}
     {editingPictureText != null && (() => { const target = media.find(x => x.id === editingPictureText); return target && target.type !== 'title'
       ? <TextEditor mode="picture" item={target} src={itemThumbUrl(target) || ''} defaults={{ fontFamily, fontSize: Number(fontSize) || 48, fontColor, bold: textBold, italic: textItalic, underline: textUnderline, outline: textOutline, textX: defaultTextX, textY: defaultTextY, textFx: defaultStack }} onSave={change => { patch(target.id, change); setEditingPictureText(null) }} onClose={() => setEditingPictureText(null)} onOpenKaraoke={() => setKaraokeItemId(target.id)} />
       : null })()}
@@ -2896,7 +3024,18 @@ function App() {
       item={target} src={itemThumbUrl(target) || ''} defaults={{ fontFamily, fontSize: Number(fontSize) || 48, fontColor, bold: textBold, italic: textItalic, outline: textOutline }}
       onChange={change => patch(target.id, change)} onClose={() => setKaraokeItemId(null)}/> : null })()}
     {editingTextFrame !== null && media.find(x=>x.id===editingTextFrame) && <TextEditor mode="frame" item={media.find(x=>x.id===editingTextFrame)!} isNew={editingTextFrame===pendingTextFrame} stacked={storyPreviewId !== null} livePatch={change=>patch(editingTextFrame,change)} onSave={()=>closeTextFrameEditor(true)} onClose={()=>closeTextFrameEditor(false)} onOpenGallery={()=>setShowTransitionGallery(true)} onPickBackground={()=>setTextBgPickerFor(editingTextFrame)} timeline={timelinePicturesForBrowser} onOpenKaraoke={() => setKaraokeItemId(editingTextFrame)}/>}
-    {editingCollageFrame !== null && media.find(x=>x.id===editingCollageFrame) && <CollageEditor item={media.find(x=>x.id===editingCollageFrame)!} isNew={editingCollageFrame===pendingCollageFrame} stacked={storyPreviewId !== null} livePatch={change=>patchCollageItem(editingCollageFrame,change)} onSave={()=>closeCollageEditor(true)} onClose={()=>closeCollageEditor(false)} onPickPhotos={()=>setCollagePickerFor(editingCollageFrame)} onPickBackground={()=>setBgPickerFor(editingCollageFrame)} timeline={timelinePicturesForBrowser} onReplacePhoto={index => setReplacePickerFor({ id: editingCollageFrame, index })} onEditPhoto={index => setCollageLook({ id: editingCollageFrame, index, tab: 'filters' })} onEditBackground={() => setCollageLook({ id: editingCollageFrame, index: 'bg', tab: 'filters' })} onOpenCaption={() => {
+    {editingCollageFrame !== null && collageEditorV2 && media.find(x=>x.id===editingCollageFrame) && <CollageEditorV2 getPreviousItem={() => { const idx = media.findIndex(x => x.id === editingCollageFrame); return idx > 0 ? { ...media[idx - 1] } as unknown as Record<string, unknown> : null }} item={media.find(x=>x.id===editingCollageFrame)!} isNew={editingCollageFrame===pendingCollageFrame} stacked={storyPreviewId !== null} livePatch={change=>patchCollageItem(editingCollageFrame,change)} onSave={()=>closeCollageEditor(true)} onClose={()=>closeCollageEditor(false)} onPickPhotos={()=>setCollagePickerFor(editingCollageFrame)} onPickBackground={()=>setBgPickerFor(editingCollageFrame)} timeline={timelinePicturesForBrowser} photoUrl={collagePhotoUrl} fps={Number(frameRate) || 30} onSplit={at => splitItem(editingCollageFrame, at)} onSwitchEditor={() => setCollageEditorV2(false)} onReplacePhoto={index => setReplacePickerFor({ id: editingCollageFrame, index })} onEditPhoto={index => setCollageLook({ id: editingCollageFrame, index, tab: 'filters' })} onEditBackground={() => setCollageLook({ id: editingCollageFrame, index: 'bg', tab: 'filters' })} onOpenCaption={() => {
+      // Same handover as the old popup: the caption editor takes the slide, and a
+      // brand-new collage must survive it, so the pending flag is cleared rather than
+      // routed through cancel.
+      if (editingCollageFrame !== null && editingCollageFrame === pendingCollageFrame) {
+        setPendingCollageFrame(null)
+        if (collageRollback.current?.id === editingCollageFrame) collageRollback.current = null
+      }
+      setEditingCollageFrame(null)
+      setEditingTextFrame(editingCollageFrame)
+    }}/>}
+    {editingCollageFrame !== null && !collageEditorV2 && media.find(x=>x.id===editingCollageFrame) && <CollageEditor getPreviousItem={() => { const idx = media.findIndex(x => x.id === editingCollageFrame); return idx > 0 ? { ...media[idx - 1] } as unknown as Record<string, unknown> : null }} onSplit={at => splitItem(editingCollageFrame, at)} onSwitchEditor={() => setCollageEditorV2(true)} item={media.find(x=>x.id===editingCollageFrame)!} isNew={editingCollageFrame===pendingCollageFrame} stacked={storyPreviewId !== null} livePatch={change=>patchCollageItem(editingCollageFrame,change)} onSave={()=>closeCollageEditor(true)} onClose={()=>closeCollageEditor(false)} onPickPhotos={()=>setCollagePickerFor(editingCollageFrame)} onPickBackground={()=>setBgPickerFor(editingCollageFrame)} timeline={timelinePicturesForBrowser} onReplacePhoto={index => setReplacePickerFor({ id: editingCollageFrame, index })} onEditPhoto={index => setCollageLook({ id: editingCollageFrame, index, tab: 'filters' })} onEditBackground={() => setCollageLook({ id: editingCollageFrame, index: 'bg', tab: 'filters' })} onOpenCaption={() => {
       // Switching to the caption editor is not a cancel: a brand-new collage
       // must survive the handover (closeCollageEditor(false) deletes pending
       // ones), so clear the pending flag instead of routing through cancel.
@@ -2917,7 +3056,7 @@ function App() {
       if (target) {
         const current = target.collage?.photos ?? []
         const seen = new Set(current.map(p => p.path))
-        const added = files.filter((f:any) => f.kind === 'image' && !f.empty && !seen.has(f.path)).slice(0, MAX_COLLAGE_PHOTOS - current.length).map((f:any) => ({ path: String(f.path), name: String(f.name || '') }))
+        const added = files.filter((f:any) => f.kind === 'image' && !f.empty && !seen.has(f.path)).slice(0, MAX_COLLAGE_PHOTOS - current.length).map((f:any) => ({ path: String(f.path), name: String(f.name || ''), bytes: Number(f.size) || undefined, modified: Number(f.modified) || undefined }))
         if (added.length) {
           const base = target.collage ?? { layout: 'stack' as const, animation: 'drop' as const, shape: '4:3' as const, seed: 1 }
           patchCollageItem(id, { collage: { ...base, photos: [...current, ...added] } })
@@ -2969,6 +3108,8 @@ function App() {
           const seconds = await probeMediaDuration(mediaFileUrl('music', file.path), 'audio')
           additions.push({
             id: Date.now() + index, name: file.name, path: file.path,
+            bytes: Number.isFinite(Number(file.size)) ? Number(file.size) : undefined,
+            modified: Number.isFinite(Number(file.modified)) ? Number(file.modified) : undefined,
             duration: seconds > 0 ? formatClock(seconds) : '0:00',
             color: ['#91a96b', '#7898aa', '#b78670'][index % 3],
           })
@@ -3097,11 +3238,11 @@ function PositionBadge({ index, count, onMove, className = '' }: { index: number
   return <input className={`position-input ${className}`} autoFocus type="number" min={1} max={count} value={text} aria-label="Move to position" title={`Enter a position 1–${count} and press Enter`} onChange={e => setText(e.target.value)} onFocus={e => e.target.select()} onBlur={commit} onClick={e => e.stopPropagation()} onPointerDown={e => e.stopPropagation()} draggable={false} onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); commit() } else if (e.key === 'Escape') { setText(String(index + 1)); setEditing(false) } }} />
 }
 
-function StoryContextMenu({ x, y, ids, media, clipboard, onClose, onEdit, onDuplicate, onCut, onCopy, onPaste, onDelete, onMoveTo, onSelectAll, onSelectNone, onAddMedia, onAddText, onAddCollage, onMakeCollage, onLook, onPreview }: {
+function StoryContextMenu({ x, y, ids, media, clipboard, onClose, onEdit, onDuplicate, onSplit, onCut, onCopy, onPaste, onDelete, onMoveTo, onSelectAll, onSelectNone, onAddMedia, onAddText, onAddCollage, onMakeCollage, onLook, onPreview }: {
   x: number; y: number; ids: number[]; media: MediaItem[]
   clipboard: { items: MediaItem[]; mode: 'cut' | 'copy' } | null
   onClose: () => void
-  onEdit: () => void; onDuplicate: () => void; onCut: () => void; onCopy: () => void; onPaste: () => void
+  onEdit: () => void; onDuplicate: () => void; onSplit: (at?: number) => void; onCut: () => void; onCopy: () => void; onPaste: () => void
   onDelete: () => void; onMoveTo: (pos: number) => void
   onSelectAll: () => void; onSelectNone: () => void
   onAddMedia: () => void; onAddText: () => void; onAddCollage: () => void; onMakeCollage: () => void
@@ -3111,6 +3252,11 @@ function StoryContextMenu({ x, y, ids, media, clipboard, onClose, onEdit, onDupl
   const [moveOpen, setMoveOpen] = useState(false)
   const [movePos, setMovePos] = useState(String((media.findIndex(m => m.id === ids[0]) + 1) || 1))
   const first = media.find(m => m.id === ids[0])
+  // A5 — a slide can be halved when both halves have something to show: a movie has its own trim
+  // editors, and a word-timed caption cannot be cut without stranding words, so neither is offered
+  const durFirst = Number(first?.duration) || 0
+  const canSplitFirst = !!first && first.type !== 'video' && !first.karaoke?.words?.length && durFirst >= 0.4
+  const halfFirst = Math.round(durFirst * 50) / 100
   const photoCount = media.filter(m => ids.includes(m.id) && m.type === 'image').length
   const canLook = !!first && first.type !== 'title'
   const layer = useLayer()
@@ -3128,6 +3274,9 @@ function StoryContextMenu({ x, y, ids, media, clipboard, onClose, onEdit, onDupl
   return <div ref={ref} className="story-context-menu" style={{ left, top, zIndex: layer }} role="menu" onMouseDown={e => e.stopPropagation()}>
     <Item label="Edit" hint={first?.type === 'title' ? (first.collage?.photos?.length ? 'collage' : 'text frame') : first?.type === 'video' ? 'trim movie' : 'caption'} onClick={onEdit} disabled={!first} />
     <Item label="Duplicate" hint={ids.length > 1 ? `${ids.length} items` : undefined} onClick={onDuplicate} />
+    {canSplitFirst && <Item label="Split in half"
+      hint={`≈${halfFirst.toFixed(1)}s + ${(durFirst - halfFirst).toFixed(1)}s${first?.collage?.photos?.length ? ' · cut moves off an animation' : ''}`}
+      onClick={() => onSplit()} />}
     <Item label="Cut" onClick={onCut} />
     <Item label="Copy" onClick={onCopy} />
     <Item label="Paste" hint={clipboard ? `${clipboard.items.length}` : undefined} onClick={onPaste} disabled={!clipboard?.items.length} />
@@ -3451,7 +3600,8 @@ function matRadiusCss (fr: { shape: string; radius?: number }): string {
  *  and `onRotatePhoto` (Free: drag the knob on the selected mat to turn it) —
  *  both write the same numbers the render reads (`cx`/`cy`/`rot`), so a hand
  *  arrangement on the preview is what the MP4 shows. */
-function CollagePhotos({ item, clock, onMovePhoto, onRotatePhoto, onMoveTarget, onTurnTarget, showMotionTarget, selectedIndex, selectedIndices, onSelectPhoto }: { item: MediaItem; clock: ReturnType<typeof useMotionClock>; onMovePhoto?: (index: number, cx: number, cy: number) => void; onRotatePhoto?: (index: number, degrees: number) => void; onMoveTarget?: (index: number, x: number, y: number) => void; onTurnTarget?: (index: number, degrees: number) => void; showMotionTarget?: boolean; selectedIndex?: number | null; selectedIndices?: number[]; onSelectPhoto?: (index: number, additive: boolean) => void }) {
+function CollagePhotos({ item, clock, onMovePhoto, onRotatePhoto, onMoveTarget, onTurnTarget, onFocusTarget, showMotionTarget, selectedIndex, selectedIndices, onSelectPhoto }: { item: MediaItem; clock: ReturnType<typeof useMotionClock>; onMovePhoto?: (index: number, cx: number, cy: number) => void; onRotatePhoto?: (index: number, degrees: number) => void; onMoveTarget?: (index: number, x: number, y: number) => void; onTurnTarget?: (index: number, degrees: number) => void,
+  onFocusTarget?: (index: number, fx: number, fy: number) => void; showMotionTarget?: boolean; selectedIndex?: number | null; selectedIndices?: number[]; onSelectPhoto?: (index: number, additive: boolean) => void }) {
   const hostRef = useRef<HTMLDivElement | null>(null)
   const layerRef = useRef<HTMLDivElement | null>(null)
   const camRef = useRef<HTMLDivElement | null>(null)
@@ -3464,6 +3614,12 @@ function CollagePhotos({ item, clock, onMovePhoto, onRotatePhoto, onMoveTarget, 
   const targetDragRef = useRef<{ pointerId: number; index: number; startX: number; startY: number; x: number; y: number } | null>(null)
   const turnHandleRef = useRef<HTMLButtonElement | null>(null)
   const turnDragRef = useRef<{ pointerId: number; index: number; startAngle: number; startTurn: number } | null>(null)
+  // The fix point of the lead photo: a marker on the point of the picture a zoom holds still,
+  // and the drag that moves it. Its place is written by the same per-frame pass that places
+  // the rings, because that is the only place that knows the photo's scale this frame.
+  const focusMarkRef = useRef<HTMLButtonElement | null>(null)
+  const focusDragRef = useRef<{ pointerId: number; index: number; startX: number; startY: number; fx: number; fy: number; perPx: number; w: number; h: number } | null>(null)
+  const camZRef = useRef(1)
   const ringRefs = useRef<(HTMLDivElement | null)[]>([])
   // The 1920×1080 layer is scaled down to the host; the rotate knob counters
   // that scale so it stays the same size on screen whatever the stage width.
@@ -3619,10 +3775,19 @@ function CollagePhotos({ item, clock, onMovePhoto, onRotatePhoto, onMoveTarget, 
   // `move` travels to (draggable, because that is how you pick it) or turned to
   // the angle `turn` reaches. The ghost is drawn from the photo's RESTING place,
   // not from its animated one — the end state does not depend on the playhead.
-  const targetKind: 'move' | 'turn' | null = showMotionTarget && spec && selectIndex !== null
+  const targetKind: 'move' | 'turn' | 'zoom' | null = showMotionTarget && spec && selectIndex !== null
     ? photoMotion(spec, selectIndex).id === 'move' ? 'move'
-      : photoMotion(spec, selectIndex).id === 'turn' ? 'turn' : null
+      : photoMotion(spec, selectIndex).id === 'turn' ? 'turn'
+        : photoMotion(spec, selectIndex).id === 'zoom' ? 'zoom' : null
     : null
+  // The marker belongs to the photo the panel reads its numbers from, and only where aiming
+  // could change anything: a size the person picked, a Ken Burns, a breathing motion. Elsewhere
+  // it would be a handle with nothing to drag.
+  const leadMotion = spec && selectIndex !== null ? photoMotion(spec, selectIndex).id : 'none'
+  const focusIndex = spec && selectIndex !== null && onFocusTarget
+    && (leadMotion === 'zoom' || (COLLAGE_SCALE_MOTIONS as string[]).includes(leadMotion)
+      || spec.kenBurns === true || spec.photos?.[selectIndex]?.kenBurns === true)
+    ? selectIndex : null
 
   useEffect(() => {
     if (!spec) return
@@ -3647,6 +3812,7 @@ function CollagePhotos({ item, clock, onMovePhoto, onRotatePhoto, onMoveTarget, 
       // Virtual camera over the whole scene (background + photos): the same
       // window maths the render's crop/zoompan chain uses.
       const cs = cameraState(spec, t, 0, aspect, ratios)
+      camZRef.current = cs.z
       if (camRef.current) {
         camRef.current.style.transform = `translate(${((50 - cs.cx) * cs.z).toFixed(3)}%, ${((50 - cs.cy) * cs.z).toFixed(3)}%) scale(${cs.z.toFixed(5)})`
       }
@@ -3714,17 +3880,29 @@ function CollagePhotos({ item, clock, onMovePhoto, onRotatePhoto, onMoveTarget, 
       // a sibling of the mats, so no photo stacked on top can hide it, and it
       // counters the layer's scale-down so its line stays visible.
       const ghost = targetBoxRef.current
-      if (ghost && targetKind && selectIndex !== null && geo[selectIndex]) {
+      // An authored finish state gets the same dashed box: it is the same kind of promise —
+      // "this is where the photo will be" — written by hand instead of by a motion.
+      const endState = showMotionTarget && selectIndex !== null ? photoEnd(spec, selectIndex) : undefined
+      const endZoom = endState?.zoom ?? 1
+      const hasGhost = !!targetKind || (!!endState && showMotionTarget)
+      if (ghost && hasGhost && selectIndex !== null && geo[selectIndex]) {
         const g = geo[selectIndex]
-        const mv = targetKind === 'move' ? photoMove(spec, selectIndex) : { x: 0, y: 0 }
+        const mv = targetKind === 'move' ? photoMove(spec, selectIndex)
+          : endState ? { x: endState.dx ?? 0, y: endState.dy ?? 0 } : { x: 0, y: 0 }
         const k = Math.max(0.05, layerScaleRef.current * cs.z)
         const tx = g.ax + mv.x / 100 * FRAME_W
         const ty = g.ay + mv.y / 100 * FRAME_H
-        const angle = g.rot + (targetKind === 'turn' ? photoTurnTo(spec, selectIndex) : 0)
-        ghost.style.left = `${tx.toFixed(2)}px`
-        ghost.style.top = `${ty.toFixed(2)}px`
-        ghost.style.width = `${g.wPx.toFixed(2)}px`
-        ghost.style.height = `${g.matH.toFixed(2)}px`
+        const angle = g.rot + (targetKind === 'turn' ? photoTurnTo(spec, selectIndex) : (endState?.rot ?? 0))
+        // A `zoom` ends at a SIZE, so its ghost is the same box grown about the point the
+        // photo is aimed at — the box's centre moves by exactly the (1 − S)·d the render
+        // moves the photo by, which is what makes the dashed box and the MP4 agree.
+        const zs = targetKind === 'zoom' ? photoZoomTo(spec, selectIndex) : endZoom
+        const [zfx, zfy] = targetKind === 'zoom' ? photoFocus(spec, selectIndex)
+          : endState ? photoFocus(spec, selectIndex) : [FOCUS_DEFAULT, FOCUS_DEFAULT]
+        ghost.style.left = `${(tx + (zfx - FOCUS_DEFAULT) / 100 * g.wPx * (1 - zs)).toFixed(2)}px`
+        ghost.style.top = `${(ty + (zfy - FOCUS_DEFAULT) / 100 * g.matH * (1 - zs)).toFixed(2)}px`
+        ghost.style.width = `${(g.wPx * zs).toFixed(2)}px`
+        ghost.style.height = `${(g.matH * zs).toFixed(2)}px`
         ghost.style.borderWidth = `${Math.max(1.5, 2 / k).toFixed(2)}px`
         ghost.style.borderRadius = matRadiusCss(g.fr)
         // A photo that hangs from a pin turns around its top edge, so its ghost
@@ -3732,6 +3910,22 @@ function CollagePhotos({ item, clock, onMovePhoto, onRotatePhoto, onMoveTarget, 
         ghost.style.transformOrigin = g.pin ? '50% 0' : '50% 50%'
         ghost.style.transform = `translate(-50%, ${g.pin ? '0' : '-50%'}) rotate(${angle.toFixed(3)}deg)`
         ghost.style.filter = `drop-shadow(0 0 ${(3 / k).toFixed(2)}px #000e)`
+      }
+      // The fix point: a marker on the part of the picture that stays put while the photo
+      // grows. It rides the mat's TRAVEL — the entrance, a `move`, the depth push — but not the
+      // anchor's own compensation, because compensation is precisely what cancels at that
+      // point: the marker sits where the pin promises the picture will stay, frame after frame.
+      const mark = focusMarkRef.current
+      if (mark && focusIndex !== null && geo[focusIndex]) {
+        const g = geo[focusIndex]
+        const st = photoState(spec, focusIndex, t, 0, aspect, ratios)
+        const [shx, shy] = focusShift(spec, focusIndex, st, aspect, ratios)
+        const [fxp, fyp] = photoFocus(spec, focusIndex)
+        const k = Math.max(0.05, layerScaleRef.current * cs.z)
+        mark.style.left = `${(g.ax + (st.dx - shx) / 100 * FRAME_W + (fxp - FOCUS_DEFAULT) / 100 * g.wPx).toFixed(2)}px`
+        mark.style.top = `${(g.ay + (st.dy - shy) / 100 * FRAME_H + (fyp - FOCUS_DEFAULT) / 100 * g.matH).toFixed(2)}px`
+        mark.style.transform = `translate(-50%, -50%) scale(${(1 / k).toFixed(4)})`
+        mark.style.opacity = String(Math.max(0.6, st.alpha))
       }
       // The knob that turns the ghost: it hangs off the end state's top edge and
       // swings around the same anchor the photo itself turns around.
@@ -3873,6 +4067,32 @@ function CollagePhotos({ item, clock, onMovePhoto, onRotatePhoto, onMoveTarget, 
                   style={{ width: g.photoW, height: g.photoH, objectFit: spec && photoShape(spec, i) === 'native' ? 'contain' : 'cover', borderRadius: g.fr.shape === 'rounded' ? `${Math.max(0, g.fr.radius - 4)}%` : g.fr.shape === 'circle' ? '50%' : undefined, background: g.fr.color, ...look }} />
               : <img src={collagePhotoUrl(photo)} alt="" draggable={false} loading="lazy"
                   style={{ width: g.photoW, height: g.photoH, objectFit: spec && photoShape(spec, i) === 'native' ? 'contain' : 'cover', borderRadius: g.fr.shape === 'rounded' ? `${Math.max(0, g.fr.radius - 4)}%` : g.fr.shape === 'circle' ? '50%' : undefined, background: g.fr.color, ...look }} />}
+            {/* The photo's own line of text. A child of the mat, on purpose: it then rides
+                the entrance, the resting tilt, the depth dim, the opacity and the shape mask
+                for free, which is exactly where the render puts its drawtext — right after the
+                mat is padded, before all four are applied to it. See `caption_filter()` in
+                backend/app/collage.py and `captionLayout()` here: same five numbers. */}
+            {spec && (() => {
+              const cap = photoCaption(spec, i)
+              if (!cap) return null
+              const lay = captionLayout(cap, g.wPx, g.matH, g.photoH, g.border, g.bottom)
+              const band = cap.style === 'band'
+              const outline = cap.style === 'outline'
+              // The three alignments are the three drawtext `x=` expressions: centred text in
+              // a full-width box, or the box itself pushed to one side by the same pad. A band
+              // shrinks the box to its text so the background hugs the line, which is what
+              // drawtext's `box=1:boxborderw=` paints.
+              const box = lay.align === 'left' ? { left: lay.pad, right: 'auto', textAlign: 'left' as const }
+                : lay.align === 'right' ? { left: 'auto', right: lay.pad, textAlign: 'right' as const }
+                  : { left: 0, right: 0, textAlign: 'center' as const, ...(band ? { width: 'fit-content', marginInline: 'auto' } : {}) }
+              return <span className={`collage-caption${band ? ' band' : ''}${outline ? ' outline' : ''}`}
+                           style={{ ...box, top: lay.y, fontSize: lay.size, lineHeight: 1, color: cap.color,
+                                    maxWidth: g.wPx - 2 * lay.pad, display: band ? 'inline-block' : 'block',
+                                    fontFamily: fontStack(captionFontFamily(cap.font, (item as { fontFamily?: string }).fontFamily)),
+                                    textShadow: outline ? `0 0 ${Math.max(1, lay.size / 8)}px #fff, ${Math.max(1, lay.size / 12)}px 0 0 #fff, -${Math.max(1, lay.size / 12)}px 0 0 #fff, 0 -${Math.max(1, lay.size / 12)}px 0 #fff, 0 ${Math.max(1, lay.size / 12)}px 0 #fff` : undefined }}>
+                {cap.text}
+              </span>
+            })()}
             {tape && <span className="collage-tape" aria-hidden />}
             {pinDot && <span className="collage-pin" aria-hidden />}
           </div>
@@ -3967,6 +4187,50 @@ function CollagePhotos({ item, clock, onMovePhoto, onRotatePhoto, onMoveTarget, 
               Math.max(-MOVE_RANGE, Math.min(MOVE_RANGE, mv.x + dx)),
               Math.max(-MOVE_RANGE, Math.min(MOVE_RANGE, mv.y + dy)))
           }}><Move size={13} /></button>}
+        {focusIndex !== null && spec && <button type="button" ref={focusMarkRef} className="collage-focus-mark"
+          style={{ left: -9999, top: -9999 }}
+          title={`The fix point of photo ${focusIndex + 1}: the part of the picture that stays where it is while the photo grows. Drag it, or nudge it with the arrows (Shift in 5s)`}
+          aria-label={`Fix point of photo ${focusIndex + 1}`}
+          onClick={e => e.stopPropagation()}
+          onPointerDown={e => {
+            if (e.button !== 0 || !hostRef.current || !geo[focusIndex]) return
+            const rect = hostRef.current.getBoundingClientRect()
+            if (!(rect.width > 0)) return
+            const g = geo[focusIndex]
+            const now = clock.now()
+            const st = photoState(spec, focusIndex, now, 0, FRAME_W / FRAME_H, ratios)
+            const [fxp, fyp] = photoFocus(spec, focusIndex)
+            // screen px per mat px: the stage's scale, the camera, and the photo's own size
+            const perPx = rect.width / FRAME_W * Math.max(0.05, camZRef.current) * Math.max(0.05, st.scale * Math.abs(st.scaleX))
+            e.preventDefault(); e.stopPropagation()
+            e.currentTarget.setPointerCapture(e.pointerId)
+            focusDragRef.current = { pointerId: e.pointerId, index: focusIndex, startX: e.clientX, startY: e.clientY,
+              fx: fxp, fy: fyp, perPx, w: g.wPx, h: g.matH }
+          }}
+          onPointerMove={e => {
+            const drag = focusDragRef.current
+            if (!drag || drag.pointerId !== e.pointerId) return
+            const step = e.shiftKey ? 5 : 1
+            const snap = (v: number) => Math.max(0, Math.min(100, Math.round(v / step) * step))
+            onFocusTarget?.(drag.index, snap(drag.fx + (e.clientX - drag.startX) / drag.perPx / drag.w * 100),
+              snap(drag.fy + (e.clientY - drag.startY) / drag.perPx / drag.h * 100))
+          }}
+          onPointerUp={e => {
+            if (focusDragRef.current?.pointerId !== e.pointerId) return
+            focusDragRef.current = null
+            if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId)
+          }}
+          onPointerCancel={e => { if (focusDragRef.current?.pointerId === e.pointerId) focusDragRef.current = null }}
+          onLostPointerCapture={e => { if (focusDragRef.current?.pointerId === e.pointerId) focusDragRef.current = null }}
+          onKeyDown={e => {
+            const dx = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0
+            const dy = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0
+            if (!dx && !dy) return
+            e.preventDefault(); e.stopPropagation()
+            const [fxp, fyp] = photoFocus(spec, focusIndex)
+            const by = e.shiftKey ? 5 : 1
+            onFocusTarget?.(focusIndex, Math.max(0, Math.min(100, fxp + dx * by)), Math.max(0, Math.min(100, fyp + dy * by)))
+          }}><span className="collage-focus-cross" /><span className="collage-focus-dot" /></button>}
         {targetKind === 'turn' && onTurnTarget && selectIndex !== null && spec && <button type="button" ref={turnHandleRef}
           className="collage-turn-handle" style={{ left: -9999, top: -9999 }}
           title={`The angle photo ${selectIndex + 1} turns to: drag around it (Shift snaps to 15°), or use ← → for 1° steps`}
@@ -4015,7 +4279,8 @@ function CollagePhotos({ item, clock, onMovePhoto, onRotatePhoto, onMoveTarget, 
  *  the new result shows in place — paused exactly where you were, playing on
  *  from there. The transport controls and the timeline bar below the editor
  *  preview are how you go back to the first photo on purpose. */
-function CollageSlideStage({ item, defaults, playing = true, showPlaybackControls = false, onMovePhoto, onRotatePhoto, onMoveTarget, onTurnTarget, showMotionTarget, selectedIndex, selectedIndices, onSelectPhoto }: { item: MediaItem; defaults?: Partial<CaptionDefaults> | null; playing?: boolean; showPlaybackControls?: boolean; onMovePhoto?: (index: number, cx: number, cy: number) => void; onRotatePhoto?: (index: number, degrees: number) => void; onMoveTarget?: (index: number, x: number, y: number) => void; onTurnTarget?: (index: number, degrees: number) => void; showMotionTarget?: boolean; selectedIndex?: number | null; selectedIndices?: number[]; onSelectPhoto?: (index: number, additive: boolean) => void }) {
+export function CollageSlideStage({ item, defaults, playing = true, showPlaybackControls = false, onMovePhoto, onRotatePhoto, onMoveTarget, onTurnTarget, onFocusTarget, showMotionTarget, selectedIndex, selectedIndices, onSelectPhoto, onSplit }: { item: MediaItem; defaults?: Partial<CaptionDefaults> | null; playing?: boolean; showPlaybackControls?: boolean; onMovePhoto?: (index: number, cx: number, cy: number) => void; onRotatePhoto?: (index: number, degrees: number) => void; onMoveTarget?: (index: number, x: number, y: number) => void; onTurnTarget?: (index: number, degrees: number) => void,
+  onFocusTarget?: (index: number, fx: number, fy: number) => void; showMotionTarget?: boolean; selectedIndex?: number | null; selectedIndices?: number[]; onSelectPhoto?: (index: number, additive: boolean) => void; onSplit?: (at: number) => void }) {
   const [editorPlaying, setEditorPlaying] = useState(true)
   const [editorRate, setEditorRate] = useState(1)
   const clock = useMotionClock(
@@ -4050,7 +4315,7 @@ function CollageSlideStage({ item, defaults, playing = true, showPlaybackControl
     clock.seek(0)
   }
   return <>
-    <CollagePhotos item={item} clock={clock} onMovePhoto={onMovePhoto} onRotatePhoto={onRotatePhoto} onMoveTarget={onMoveTarget} onTurnTarget={onTurnTarget} showMotionTarget={showMotionTarget} selectedIndex={selectedIndex} selectedIndices={selectedIndices} onSelectPhoto={onSelectPhoto} />
+    <CollagePhotos item={item} clock={clock} onMovePhoto={onMovePhoto} onRotatePhoto={onRotatePhoto} onMoveTarget={onMoveTarget} onTurnTarget={onTurnTarget} onFocusTarget={onFocusTarget} showMotionTarget={showMotionTarget} selectedIndex={selectedIndex} selectedIndices={selectedIndices} onSelectPhoto={onSelectPhoto} />
     <CaptionStage className={onMovePhoto ? 'collage-caption-stage' : ''} input={input} clock={clock}
       karaoke={sanitizeKaraoke(item.karaoke, tokenize(item.text || '').length)}/>
     {showPlaybackControls && <div className="collage-preview-controls" role="group" aria-label="Photo animation preview controls">
@@ -4060,13 +4325,14 @@ function CollageSlideStage({ item, defaults, playing = true, showPlaybackControl
       <button type="button" title={editorPlaying ? 'Pause the animation' : 'Play forward at normal speed'} aria-label={editorPlaying ? 'Pause animation' : 'Play animation'} disabled={!hasPhotos} onClick={togglePlayPause}>{editorPlaying ? <Pause size={12}/> : <Play size={12} fill="currentColor"/>}<span>{editorPlaying ? 'Pause' : 'Play'}</span></button>
       <button type="button" title="Fast-forward the animation at 2× speed" aria-label="Fast-forward animation at double speed" aria-pressed={editorRate > 1 && editorPlaying} className={editorRate > 1 && editorPlaying ? 'active' : ''} disabled={!hasPhotos} onClick={() => playAtRate(2)}><FastForward size={13}/><span>FF</span></button>
     </div>}
-    {showPlaybackControls && <CollageTimeline clock={clock} duration={Math.max(0.2, Number(item.duration) || 5)} onSeek={t => { setEditorPlaying(false); clock.seek(t) }} />}
+    {showPlaybackControls && <CollageTimeline clock={clock} duration={Math.max(0.2, Number(item.duration) || 5)} onSeek={t => { setEditorPlaying(false); clock.seek(t) }}
+                                                                onSplit={onSplit ? at => { setEditorPlaying(false); clock.seek(at); onSplit(at) } : undefined} />}
   </>
 }
 
 /** Timeline bar under the collage preview: drag (or click) to jump to any moment
  *  of the slide. Reads the same clock the preview draws from. */
-function CollageTimeline({ clock, duration, onSeek }: { clock: ReturnType<typeof useMotionClock>; duration: number; onSeek: (t: number) => void }) {
+function CollageTimeline({ clock, duration, onSeek, onSplit }: { clock: ReturnType<typeof useMotionClock>; duration: number; onSeek: (t: number) => void, onSplit?: (at: number) => void }) {
   const [t, setT] = useState(() => clock.now())
   useEffect(() => clock.subscribe(v => setT(v)), [clock])
   const total = Math.max(0.2, duration)
@@ -4074,6 +4340,11 @@ function CollageTimeline({ clock, duration, onSeek }: { clock: ReturnType<typeof
   return <div className="collage-timeline-bar" onPointerDown={e => e.stopPropagation()}>
     <input type="range" min={0} max={total} step={0.01} value={at} aria-label="Collage timeline" title="Jump to a moment of the slide" onChange={e => onSeek(Number(e.target.value))} />
     <span>{at.toFixed(1)}s / {total.toFixed(1)}s</span>
+    {/* A5 — the cut is made where the playhead is, which is the moment the person is looking at.
+        On a collage it does not have to land where they left it: a photo arriving or leaving there
+        takes the whole animation with it, and the app says so when the cut moved. */}
+    {onSplit && <button type="button" className="btn ghost small" title="Cut this slide in two at the playhead. Every photo keeps the timing it had, written down as its own, so the two halves play the same show."
+      onClick={() => onSplit(at)}>Split here</button>}
   </div>
 }
 
@@ -4630,6 +4901,7 @@ const COLLAGE_MOTIONS_UI: { id: CollageMotion; label: string; hint: string; grou
   { id: 'breathe', label: 'Breathe', hint: 'A slow zoom of its own — Ken Burns for this photo alone, without the pan', group: 'scale' },
   { id: 'move', label: 'Move to…', hint: 'It travels to an end position you pick — drag the dashed box on the preview — and stays there', group: 'target' },
   { id: 'turn', label: 'Turn to…', hint: 'It turns to an end angle you pick, from its resting tilt, and stays there', group: 'target' },
+  { id: 'zoom', label: 'Zoom to…', hint: 'It grows to a size you pick and holds it — a Ken Burns of your own, about the point you aim at', group: 'scale' },
   { id: 'spin', label: 'Spin', hint: 'It keeps turning at a steady rate — give it a duration and it holds the angle it reached', group: 'target' },
 ]
 /** Headings of the motion picker's groups, in the order they are shown. */
@@ -4671,14 +4943,6 @@ const COLLAGE_SHAPES: { id: CollageSpec['shape']; label: string; hint: string }[
   { id: '3:4', label: '3:4', hint: 'Portrait photos (crop to 3:4)' },
   { id: '9:16', label: '9:16', hint: 'Tall / phone portrait (crop to 9:16)' },
 ]
-const COLLAGE_BG_FITS: { id: CollageBgFit; label: string; hint: string }[] = [
-  { id: 'fill', label: 'Fill', hint: 'Cover the frame, cropping overflow' },
-  { id: 'fit', label: 'Fit', hint: 'Whole picture visible, letterboxed' },
-  { id: 'stretch', label: 'Stretch', hint: 'Stretch to the frame, ignoring aspect' },
-  { id: 'tile', label: 'Tile', hint: 'Repeat the picture across the frame' },
-  { id: 'center', label: 'Center', hint: 'Original size, centred' },
-  { id: 'span', label: 'Span', hint: 'Scale to the frame width, crop top and bottom if needed' },
-]
 
 const COLLAGE_EDITOR_SECTIONS = [
   'arrangement', 'photo-animation', 'photo-exit', 'photo-size-timing', 'beat-sync', 'photo-shape',
@@ -4694,7 +4958,7 @@ function CollageGroupHead({ id, open, onToggle, note, children }: { id: string; 
   </div>
 }
 
-function CollageEditor({ item, isNew = false, stacked = false, livePatch, onSave, onClose, onPickPhotos, onPickBackground, onOpenCaption, onReplacePhoto, onEditPhoto, onEditBackground, audioTracks = [], holdStart = 0, audioLoop = true, timeline = [] }: {
+function CollageEditor({ item, isNew = false, stacked = false, livePatch, onSave, onClose, onPickPhotos, onPickBackground, getPreviousItem, onSplit, onOpenCaption, onReplacePhoto, onEditPhoto, onEditBackground, audioTracks = [], holdStart = 0, audioLoop = true, timeline = [], onSwitchEditor }: {
   item: MediaItem
   isNew?: boolean
   stacked?: boolean
@@ -4712,6 +4976,14 @@ function CollageEditor({ item, isNew = false, stacked = false, livePatch, onSave
   audioTracks?: AudioTrack[]
   holdStart?: number
   audioLoop?: boolean
+  /** Offer the other collage interface. Absent = no way across. */
+  onSwitchEditor?: () => void
+  /** The slide before this one on the storyline, for the Match card's "same transition as
+   *  previous". A getter, so the popup reads the list at the moment of the click, not as it was
+   *  when the popup opened. */
+  getPreviousItem?: () => Record<string, unknown> | null
+  /** Halve this slide at a moment of the playhead. Absent = the button is not offered. */
+  onSplit?: (at: number) => void
 }) {
   // The spec this popup edits. Usually the item's own; but while a burst of writes is
   // in flight — a group edit walks the selection photo by photo, a lane drag writes the
@@ -4787,8 +5059,13 @@ function CollageEditor({ item, isNew = false, stacked = false, livePatch, onSave
    *  collage's setting" and removes the override again, so a photo follows
    *  later changes to the collage-wide animation. */
   const setPhotoLane = (index: number, lane: 'anim' | 'animDir' | 'animSpeed' | 'animLock' | 'exit' | 'motion' | 'lookAnim' | 'at' | 'until', value: string) => {
+    // A timing write is not a per-photo tweak like the others: it re-derives the shared schedule
+    // that every other row's window is measured against. `writePhotoWindow` pins what is on screen
+    // while it changes one edge, and the write stays on this row — a group drag already sends every
+    // member separately, with its own amount, so expanding it here would overwrite them all with the
+    // anchor's number. That was the bug: dragging one block along with the group moved the group to
+    // the same window instead of shifting each row by its own distance.
     if (lane === 'at' || lane === 'until') {
-      // Group drags send each row separately; never expand a timing write.
       setSpec({ photos: writePhotoWindow(specNow(), index, lane, value) })
       return
     }
@@ -4845,6 +5122,40 @@ function CollageEditor({ item, isNew = false, stacked = false, livePatch, onSave
   /** A motion's own duration or target: how long it plays, where it ends up,
    *  what angle it turns to. 0 (or empty) drops the field, which is the default
    *  — the rest of the slide, and no travel of its own. */
+  /** The authored finish state, one number at a time. Written as the offset the render reads,
+   *  and removed — not zeroed — when the person clears the field, so the photo goes back to
+   *  wherever the arrangement was going to leave it. */
+  const setPhotoEndField = (index: number, field: 'endX' | 'endY' | 'endZoom' | 'endRotate', value: number | undefined) => forSelected(index, photo => setSpec({
+    photos: photosNow().map((p, i) => {
+      if (i !== photo) return p
+      const next: CollagePhoto = { ...p }
+      if (value === undefined || !Number.isFinite(value) || (value === 0 && field !== 'endZoom') || (value === 1 && field === 'endZoom')) delete next[field]
+      else (next as unknown as Record<string, unknown>)[field] = Math.round(value * 1000) / 1000
+      return next
+    }),
+  }))
+  const setPhotoZoomField = (index: number, field: 'zoomTo' | 'fx' | 'fy', value: number | undefined) => forSelected(index, photo => setSpec({
+    photos: photosNow().map((p, i) => {
+      if (i !== photo) return p
+      const next: CollagePhoto = { ...p }
+      if (value === undefined || !Number.isFinite(value)) delete next[field]
+      else (next as unknown as Record<string, unknown>)[field] = Math.round(value * (field === 'zoomTo' ? 1000 : 10)) / (field === 'zoomTo' ? 1000 : 10)
+      return next
+    }),
+  }))
+  /** Both halves of the fix point at once — what a drag on the stage's marker writes. Leaving
+   *  the centre is what removes the field, so an aimed photo and an unaimed one differ. */
+  const setPhotoFocus = (index: number, fx: number, fy: number) => forSelected(index, photo => setSpec({
+    photos: photosNow().map((p, i) => {
+      if (i !== photo) return p
+      const next: CollagePhoto = { ...p }
+      if (Math.round(fx) === 50) delete next.fx
+      else next.fx = Math.round(fx)
+      if (Math.round(fy) === 50) delete next.fy
+      else next.fy = Math.round(fy)
+      return next
+    }),
+  }))
   const setPhotoMotionField = (index: number, field: 'motionDuration' | 'moveX' | 'moveY' | 'turnTo', value: number | undefined) => forSelected(index, photo => setSpec({
     photos: photosNow().map((p, i) => {
       if (i !== photo) return p
@@ -5156,7 +5467,7 @@ function CollageEditor({ item, isNew = false, stacked = false, livePatch, onSave
   // caption editor opened from here always land above this backdrop.
   const layer = useLayer()
   return <div className={`modal-backdrop dark-backdrop${stacked ? ' stacked' : ''}`} style={{ zIndex: layer }} onMouseDown={onClose}><div className={`frame-editor collage-editor${uiLayout === 'below' ? ' layout-below' : ''}`} onMouseDown={e => e.stopPropagation()}>
-    <div className="preview-top"><div><strong>{isNew ? 'New photo collage' : 'Photo collage'}</strong><span>PICK UP TO {MAX_COLLAGE_PHOTOS} PHOTOS · THE PREVIEW IS THE RENDER ENGINE</span></div><div className="frame-head-actions"><div className="frame-layout-toggle" role="group" aria-label="Editor layout"><button type="button" className={uiLayout === 'sidebar' ? 'active' : ''} title="Settings next to the example" onClick={() => setUiLayout('sidebar')}><PanelRight size={14}/><span>Next to</span></button><button type="button" className={uiLayout === 'below' ? 'active' : ''} title="Settings below the example" onClick={() => setUiLayout('below')}><PanelBottom size={14}/><span>Below</span></button></div><button onClick={onClose} title={isNew ? 'Discard this collage' : 'Discard changes and close'}><X size={20}/></button></div></div>
+    <div className="preview-top"><div><strong>{isNew ? 'New photo collage' : 'Photo collage'}</strong><span>PICK UP TO {MAX_COLLAGE_PHOTOS} PHOTOS · THE PREVIEW IS THE RENDER ENGINE</span></div><div className="frame-head-actions">{onSwitchEditor && <button type="button" className="btn ghost small" title="Open this collage in the second interface — the preview, the photos and their timing bars in one column" onClick={onSwitchEditor}>New editor</button>}<div className="frame-layout-toggle" role="group" aria-label="Editor layout"><button type="button" className={uiLayout === 'sidebar' ? 'active' : ''} title="Settings next to the example" onClick={() => setUiLayout('sidebar')}><PanelRight size={14}/><span>Next to</span></button><button type="button" className={uiLayout === 'below' ? 'active' : ''} title="Settings below the example" onClick={() => setUiLayout('below')}><PanelBottom size={14}/><span>Below</span></button></div><button onClick={onClose} title={isNew ? 'Discard this collage' : 'Discard changes and close'}><X size={20}/></button></div></div>
     <div className="frame-editor-body">
       <div className="frame-left">
         <div className={`frame-canvas${dragChip !== null ? ' drop-armed' : ''}${dropAt ? ' drop-over' : ''}`} style={{ background: item.frameBackground }}
@@ -5175,7 +5486,7 @@ function CollageEditor({ item, isNew = false, stacked = false, livePatch, onSave
             placePhotoAt(dragChip, at.x, at.y)
             setDragChip(null); setDragOverChip(null); setDropAt(null)
           }}>
-          <CollageSlideStage item={item} showPlaybackControls onMovePhoto={freeLayout ? moveFreePhoto : undefined} onRotatePhoto={freeLayout ? rotateFreePhoto : undefined} onMoveTarget={movePhotoTarget} onTurnTarget={turnPhotoTarget} showMotionTarget selectedIndex={selectedPhoto} selectedIndices={photoSelection} onSelectPhoto={(i, additive) => setPhotoSelection(nextSelection(photoSelection, i, additive ? 'toggle' : 'single', photos.length))} />
+          <CollageSlideStage item={item} showPlaybackControls onSplit={onSplit} onMovePhoto={freeLayout ? moveFreePhoto : undefined} onRotatePhoto={freeLayout ? rotateFreePhoto : undefined} onMoveTarget={movePhotoTarget} onTurnTarget={turnPhotoTarget} onFocusTarget={setPhotoFocus} showMotionTarget selectedIndex={selectedPhoto} selectedIndices={photoSelection} onSelectPhoto={(i, additive) => setPhotoSelection(nextSelection(photoSelection, i, additive ? 'toggle' : 'single', photos.length))} />
           {photos.length === 0 && <div className="collage-empty"><ImageIcon size={26}/><span>No photos yet — pick some from the library</span><button type="button" className="btn dark" onClick={onPickPhotos}><Plus size={14}/> Add photos…</button></div>}
           {dropAt && dragChip !== null && photos[dragChip] && shownPlacements[dragChip] && (() => {
             // Ghost of the mat at the drop point — the size and tilt it will
@@ -5300,6 +5611,60 @@ function CollageEditor({ item, isNew = false, stacked = false, livePatch, onSave
                 <b>%</b>
               </label>
             </>}
+            {photoMotion(spec, selectedPhoto).id === 'zoom' && <label className="collage-lane-num" title="How big it ends: 100% is the size it rests at. The photo holds that size for the rest of its life, and the marker on the preview shows which part of it stays put">
+              <span>end size</span>
+              <input type="number" min={Math.round(ZOOM_RANGE_MIN * 100)} max={Math.round(ZOOM_RANGE_MAX * 100)} step={5}
+                value={Math.round(photoZoomTo(spec, selectedPhoto) * 100)}
+                aria-label={`End size of photo ${selectedPhoto + 1}, as a percent of the size it rests at`}
+                onChange={e => setPhotoZoomField(selectedPhoto, 'zoomTo', e.target.value === '' ? undefined : Number(e.target.value) / 100)} />
+              <b>%</b>
+            </label>}
+            {(photoMotion(spec, selectedPhoto).id === 'zoom' || photoMotion(spec, selectedPhoto).id === 'breathe' || photoMotion(spec, selectedPhoto).id === 'pulse' || photoMotion(spec, selectedPhoto).id === 'beat' || photos[selectedPhoto].kenBurns === true || spec.kenBurns === true) && <label className="collage-lane-num" title="The fix point: the part of the picture that stays where it is while the photo grows. Drag the marker on the preview to aim it; 50/50 is the centre, which is what a zoom does by default">
+              <span>aim x</span>
+              <input type="number" min={0} max={100} step={5}
+                value={Math.round(photoFocus(spec, selectedPhoto)[0])}
+                aria-label={`Fix point x of photo ${selectedPhoto + 1}, percent across`}
+                onChange={e => setPhotoZoomField(selectedPhoto, 'fx', e.target.value === '' ? undefined : Number(e.target.value))} />
+              <b>%</b>
+            </label>}
+            {(photoMotion(spec, selectedPhoto).id === 'zoom' || photoMotion(spec, selectedPhoto).id === 'breathe' || photoMotion(spec, selectedPhoto).id === 'pulse' || photoMotion(spec, selectedPhoto).id === 'beat' || photos[selectedPhoto].kenBurns === true || spec.kenBurns === true) && <span className="collage-lane-num">
+              <label title="The same, down the photo: 0 is its top edge, 100 its bottom">
+                <span>aim y</span>
+                <input type="number" min={0} max={100} step={5}
+                  value={Math.round(photoFocus(spec, selectedPhoto)[1])}
+                  aria-label={`Fix point y of photo ${selectedPhoto + 1}, percent down`}
+                  onChange={e => setPhotoZoomField(selectedPhoto, 'fy', e.target.value === '' ? undefined : Number(e.target.value))} />
+                <b>%</b>
+              </label>
+              {hasFocus(spec, selectedPhoto) && <button type="button" className="btn soft tiny" title="Back to the centre, which is no fix point at all"
+                onClick={() => { setPhotoZoomField(selectedPhoto, 'fx', undefined); setPhotoZoomField(selectedPhoto, 'fy', undefined) }}><RotateCcw size={12} /> centre</button>}
+            </span>}
+            {(() => {
+              // A2 — the photo's own finish state. Four offsets from wherever the cascade was
+              // going to leave it, carried there by the arrival's curve; a photo that never
+              // gets them ends up exactly where the arrangement says.
+              const at = photoEnd(spec, selectedPhoto) ?? {}
+              const rows = ([['endX', 'ends x', at.dx ?? 0, -60, 60, 1, '%'],
+                             ['endY', 'ends y', at.dy ?? 0, -60, 60, 1, '%'],
+                             ['endZoom', 'ends size', Math.round((at.zoom ?? 1) * 100), 30, 300, 5, '%'],
+                             ['endRotate', 'ends turned', at.rot ?? 0, -180, 180, 5, '°']] as const)
+              return <>
+                {rows.map(([key, label, value, lo, hi, step, unit]) => <label key={key} className="collage-lane-num"
+                  title={key === 'endZoom'
+                    ? 'How big it ends, as a share of the size it rests at. It grows to that on the way in, on the arrival’s own curve'
+                    : key === 'endRotate'
+                      ? 'How far it turns from its resting tilt by the time it has arrived, in degrees'
+                      : `Where it ends up, as an offset from the spot the arrangement gave it, in % of the frame. ${key === 'endX' ? 'Negative is left' : 'Negative is up'}`}>
+                  <span>{label}</span>
+                  <input type="number" min={lo} max={hi} step={step} value={value}
+                    aria-label={`${label} of photo ${selectedPhoto + 1}`}
+                    onChange={e => setPhotoEndField(selectedPhoto, key, e.target.value === '' ? undefined : Number(e.target.value) / (key === 'endZoom' ? 100 : 1))} />
+                  <b>{unit}</b>
+                </label>)}
+                {at && <button type="button" className="btn soft tiny" title="Let the arrangement choose the end again"
+                  onClick={() => { for (const [key] of rows) setPhotoEndField(selectedPhoto, key as 'endX', undefined) }}>generated</button>}
+              </>
+            })()}
             {photoMotion(spec, selectedPhoto).id === 'turn' && <label className="collage-lane-num" title="The angle it turns to, clockwise from its resting tilt. The dashed box on the preview shows the photo at that angle.">
               <span>end angle</span>
               <input type="number" min={-TURN_RANGE} max={TURN_RANGE} step={1}
@@ -5327,14 +5692,22 @@ function CollageEditor({ item, isNew = false, stacked = false, livePatch, onSave
             <small className="collage-lanes-hint"><Sparkles size={11}/> {photoSelection.length > 1
               ? `These ${photoSelection.length} photos, together — the other ${Math.max(0, photos.length - photoSelection.length)} keep the collage's ${COLLAGE_ANIMS.find(a => a.id === spec.animation)?.label.toLowerCase() ?? 'drop'}.`
               : `Only photo ${selectedPhoto! + 1} — the rest keep the collage's ${COLLAGE_ANIMS.find(a => a.id === spec.animation)?.label.toLowerCase() ?? 'drop'}.`} Motion and look are stored on the photo, so the rendered MP4 does the same.</small>
-          </div></> : photos.length > 0 && <small className="collage-select-hint"><Info size={11}/> Click a photo on the preview to change its size{freeLayout ? ', or drag the knob above it to turn it' : ''}, and to give it its own entrance, motion and exit.</small>}
+          </div>
+          {/* A4 — Match: one photo's authored decisions, written onto the others, plus the slide's
+              transition off the slide before it. The card is the same component the V2 panel
+              mounts, so "copy geometry" means one thing in this app; it sits under the per-photo
+              rows because it is a copy of what those rows just set. */}
+          <CollageMatchPanel spec={spec} lead={selectedPhoto} selected={photoSelection} resolveSpec={specNow}
+                             onWrite={matched => setSpec({ photos: matched })}
+                             getPreviousItem={getPreviousItem} onPatch={change => livePatch(change)}/>
+          </> : photos.length > 0 && <small className="collage-select-hint"><Info size={11}/> Click a photo on the preview to change its size{freeLayout ? ', or drag the knob above it to turn it' : ''}, and to give it its own entrance, motion and exit.</small>}
         <div className="collage-strip">
           {photos.map((photo, i) => <div ref={el => { chipRefs.current[i] = el }} className={`collage-chip${dragOverChip === i ? ' over' : ''}${dragChip === i ? ' lifted' : ''}${photoSelection.includes(i) ? ' selected' : ''}${selectedPhoto === i && photoSelection.length > 1 ? ' lead' : ''}${hasPhotoLanes(photo) ? ' has-lanes' : ''}`} key={`${photo.path}-${i}`}
             draggable onDragStart={e => { e.dataTransfer.setData('text/plain', String(i)); e.dataTransfer.effectAllowed = 'move'; setDragChip(i) }} onDragEnd={() => { setDragChip(null); setDragOverChip(null); setDropAt(null) }}
             onDragOver={e => { e.preventDefault(); setDragOverChip(i) }}
             onDrop={e => { e.preventDefault(); dropChip(i) }}
             onClick={e => pickPhoto(i, e)}
-            title={`${photo.name || photo.path} — click to select it (the preview rings it and its size${freeLayout ? ', tilt' : ''} and motion controls appear below), drag to reorder, or drop it on the preview to place it yourself${hasPhotoLanes(photo) ? `. Its own lanes: ${[photo.anim ? `entrance ${photo.anim}` : '', photo.motion ? `motion ${photo.motion}${photo.motion === 'move' && (photo.moveX || photo.moveY) ? ` to ${photo.moveX ?? 0}%/${photo.moveY ?? 0}%` : ''}${photo.motion === 'turn' && photo.turnTo ? ` to ${photo.turnTo}°` : ''}${photo.motionDuration ? ` over ${photo.motionDuration}s` : ''}` : '', photo.lookAnim ? `look ${photo.lookAnim}` : '', photo.exit ? `exit ${photo.exit}` : ''].filter(Boolean).join(', ')}` : ''}`}>
+            title={`${photo.name || photo.path} — click to select it (the preview rings it and its size${freeLayout ? ', tilt' : ''} and motion controls appear below), drag to reorder, or drop it on the preview to place it yourself${hasPhotoLanes(photo) ? `. Its own lanes: ${[photo.anim ? `entrance ${photo.anim}` : '', photo.motion ? `motion ${photo.motion}${photo.motion === 'move' && (photo.moveX || photo.moveY) ? ` to ${photo.moveX ?? 0}%/${photo.moveY ?? 0}%` : ''}${photo.motion === 'turn' && photo.turnTo ? ` to ${photo.turnTo}°` : ''}${photo.motion === 'zoom' && photo.zoomTo ? ` to ${Math.round(photo.zoomTo * 100)}%` : ''}${photo.fx !== undefined || photo.fy !== undefined ? ` about ${(photo.fx ?? 50)}%/${(photo.fy ?? 50)}%` : ''}${photo.motionDuration ? ` over ${photo.motionDuration}s` : ''}` : '', photo.lookAnim ? `look ${photo.lookAnim}` : '', photo.exit ? `exit ${photo.exit}` : ''].filter(Boolean).join(', ')}` : ''}`}>
             <button type="button" className="chip-num" aria-pressed={photoSelection.includes(i)} onClick={e => { e.stopPropagation(); pickPhoto(i, e) }} title={photoSelection.includes(i) ? `Photo ${i + 1} is in the selection of ${photoSelection.length} — click its number again to take it out, or click another photo's number to edit that one alone` : `Select photo ${i + 1} — Ctrl/⌘ adds it to the selection, Shift extends from the last one`}>{i + 1}{hasPhotoLanes(photo) && <em className="chip-lane-dot" aria-label="This photo has its own entrance, motion or exit" />}</button>
             <img src={collagePhotoUrl(photo)} alt="" draggable={false} loading="lazy" />
             <label className="chip-slot" title={freeLayout ? 'Free layout places photos by dragging them on the preview' : 'Arrangement position: where this photo sits in the final layout (1 = the first slot)'} onClick={e => e.stopPropagation()} onPointerDown={e => e.stopPropagation()}>
@@ -5536,8 +5909,9 @@ function CollageEditor({ item, isNew = false, stacked = false, livePatch, onSave
                 will do. Drag the middle to move the window, an edge to set one of
                 its ends (the right one ends the photo's *exit*), Shift/Ctrl-click a spot
                 to pin the start or the stop there,
-                double-click the row to hand the photo back to the schedule. Editing
-                a window pins the others to their displayed times. */}
+                double-click the row to hand the photo back to the schedule. A row
+                nobody touches writes nothing at all; touching one pins the windows that are
+                already on screen, so it cannot move the others. */}
             <div className="collage-window-head">
               <span>When each photo is on screen</span>
               <small>Drag a block to move it, its left edge to set when it appears, its right edge to set when its exit has finished · snapped to the render's 25 fps frames · tick the box beside a number to edit several photos at once (their entrances, exits, size and windows all change together), or click the number for that photo alone</small>
@@ -5562,7 +5936,7 @@ function CollageEditor({ item, isNew = false, stacked = false, livePatch, onSave
               <input className="collage-all-size-slider" type="range" min={50} max={300} step={1} value={averageSize} aria-label="Scale all photo sizes together" onChange={e => setAllSizes(Number(e.target.value) / 100)} />
               <b className="collage-all-size-value">{averageSize}%</b>
             </>}
-            <span title="Background-only pause after the last photo has exited; photos without an exit are cut at that point">Hold after last</span>
+            <span title="How long the finished collage stays on screen after the last photo has landed">Hold after last</span>
             <NumberStepper value={spec.hold ?? 2} min={0} max={60} step={0.5} ariaLabel="Hold after the last photo" onChange={v => setSpec({ hold: Math.max(0, v) })} />
             <span>sec</span>
             <span className="collage-timing-actions">
@@ -5583,7 +5957,9 @@ function CollageEditor({ item, isNew = false, stacked = false, livePatch, onSave
             <span>%</span>
           </div>}
           {spec.randomSize && photos.length > 0 && <small>Random sizes are repeatable from the seed; use Shuffle to reroll. A row slider overrides random sizing for that photo only.</small>}
-          <small>Photos finish arriving at {lastLanded.toFixed(2)}s. After the last photo exits, the background remains for {spec.hold ?? 2}s — {total}s in total. Photos without an exit are cut when the last exit finishes. Editing a window pins the other displayed windows; use auto to return them to the schedule.</small></div>
+          <small>{!anyEntrance
+            ? `All ${photos.length} photos appear immediately and the slide holds for ${spec.hold ?? 2}s. The size sliders work in every animation mode.`
+            : `The slide lasts exactly as long as the photos need: waits and entrances finish at ${lastLanded.toFixed(2)}s, plus the hold${exitTotal(spec) > 0 ? `, then the exit takes ${exitTotal(spec).toFixed(2)}s` : ''} — ${total}s in total. The storyline duration follows automatically. Bigger photos overlap their neighbours; smaller ones tuck in.`}</small></div>
         <div className={`collage-choices-group${closedSections['beat-sync'] ? ' closed' : ''}`}><CollageGroupHead id="beat-sync" open={!closedSections['beat-sync']} onToggle={toggleSection}>Beat sync</CollageGroupHead>
           <label className={`collage-check${anyEntrance ? '' : ' disabled'}`}>
             <input type="checkbox" checked={spec.beatSync === true} disabled={!anyEntrance} onChange={e => setSpec({ beatSync: e.target.checked })} />
