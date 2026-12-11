@@ -867,6 +867,27 @@ def _cases() -> list[dict]:
         "times": sorted({round(v + d, 3) for v in f_edges for d in (-0.04, 0.0, 0.04)}),
         "hashArgs": [31, 5, 61], "matW": 30,
     })
+    # Per-photo extras: opacity dims the composited result, a mirror rides the transform,
+    # and a switched-off photo is not composited at all — so the state, the overlay window
+    # and the slide's own length all have to answer for it identically in both engines. The
+    # times straddle every photo's window because a hidden photo must vanish at the same
+    # frame the render refuses to composite.
+    extras = _spec("grid", "drop", "4:3", 4, 13, delays=[0.4, 0.4, 0.4, 0.4], hold=1.5, exit="sweep")
+    extras["photos"][0]["opacity"] = 0.45
+    extras["photos"][1]["flipH"] = True
+    extras["photos"][1]["opacity"] = 0.8
+    extras["photos"][2]["flipV"] = True
+    extras["photos"][3]["hidden"] = True
+    extras["photos"][3]["until"] = 2.4
+    e_spec = normalize_collage({"collage": extras})
+    e_times = sorted({round(photo_window(e_spec, i)[k] + d, 3)
+                      for i in range(4) for k in ("start", "land", "leave", "gone") for d in (-0.04, 0.04)})
+    cases.append({
+        "id": "per-photo-extras",
+        "spec": extras,
+        "aspect": 16 / 9, "leadIn": 0.0, "times": [0.0] + e_times,
+        "hashArgs": [13, 4, 61], "matW": 30,
+    })
     return cases
 
 

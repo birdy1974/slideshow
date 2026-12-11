@@ -1720,6 +1720,69 @@ def photo_until(spec: dict[str, Any], i: int) -> float | None:
     return value if math.isfinite(value) and value > 0 else None
 
 
+# ---------------------------------------------------------------------------
+# Per-photo extras: how see-through a photo is, whether it is mirrored, whether
+# it is on screen at all, and whether the person has frozen it against a group
+# edit. All four are stored on the photo, absent means the default, and every one
+# of them is answered the same way in the preview (`photoState`) and the MP4
+# (`collage_graph`) — a control that only one engine honours is a control that
+# lies about the file it is about to write.
+# ---------------------------------------------------------------------------
+
+OPACITY_MIN = 0.05
+OPACITY_MAX = 1.0
+
+
+def _photo_field(spec: dict[str, Any], i: int, key: str, default=None):
+    """One photo's own field, or `default` when the pile is shorter than the index."""
+    photos = spec.get("photos") or []
+    if i < 0 or i >= len(photos):
+        return default
+    value = photos[i].get(key)
+    return default if value is None else value
+
+
+def photo_opacity(spec: dict[str, Any], i: int) -> float:
+    """How see-through photo i is, 0.05–1. Missing (or junk) is 1: the photo is the
+    picture, not a watermark. The render multiplies its alpha by this; the preview
+    multiplies `alpha` by it, so one number moves both."""
+    value = _photo_field(spec, i, "opacity")
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return 1.0
+    if not math.isfinite(v):
+        return 1.0
+    return max(OPACITY_MIN, min(OPACITY_MAX, v))
+
+
+def photo_mirror(spec: dict[str, Any], i: int) -> tuple[bool, bool]:
+    """(horizontal, vertical) mirror of photo i. Two independent flags, because a
+    person asking for a flop and a person asking for a flip mean different things, and
+    `scaleX: -1` cannot carry both."""
+    return (bool(_photo_field(spec, i, "flipH", False)), bool(_photo_field(spec, i, "flipV", False)))
+
+
+def photo_hidden(spec: dict[str, Any], i: int) -> bool:
+    """Is photo i switched off? `hidden` is the layer's eye button and the bar's solo:
+    the photo keeps its slot, its order and its timing — the pile does not close the gap
+    around it — but nothing of it is composited, and it does not hold the slide open.
+    A photo with no `hidden` is on screen, which is what every existing slide means."""
+    return bool(_photo_field(spec, i, "hidden", False))
+
+
+def photo_locked(spec: dict[str, Any], i: int) -> bool:
+    """Editor state only: a locked photo is not moved, resized, rotated or reordered by a
+    group edit. The render never reads it, so — like `animLock` — it has to survive the
+    save or the lock silently unlocks on reopen, which is why both gates keep the key."""
+    return bool(_photo_field(spec, i, "locked", False))
+
+
+def photo_visible(spec: dict[str, Any], i: int) -> bool:
+    """The one question the timing maths asks about `hidden`: does this photo count?"""
+    return not photo_hidden(spec, i)
+
+
 def photo_land(spec: dict[str, Any], i: int) -> float | None:
     """Photo i's authored *arrival finished* instant, or None (twin of photoLand()).
 
@@ -1803,7 +1866,7 @@ def exit_total(spec: dict[str, Any]) -> float:
         return 0.0
     worst = 0.0
     for i in range(n):
-        if exit_mode(spec, i) == "none":
+        if exit_mode(spec, i) == "none" or photo_hidden(spec, i):
             continue
         worst = max(worst, exit_offset(spec, i) + exit_fly_length(spec, i))
     return worst
@@ -1836,6 +1899,8 @@ def base_duration(spec: dict[str, Any]) -> float:
     last = 0.0
     animated = False
     for i in range(len(photos)):
+        if photo_hidden(spec, i):
+            continue  # a switched-off photo is not on screen to wait for
         a = photo_anim(spec, i)
         if a != "none":
             animated = True
@@ -1846,6 +1911,9 @@ def base_duration(spec: dict[str, Any]) -> float:
     # departures are consulted, so there is no loop: exit_start() reads
     # base_duration() only when the photo has no `until` of its own.
     for i in range(len(photos)):
+        # …and a hidden photo's authored stop is not a stop: it is not on screen to hold.
+        if photo_hidden(spec, i):
+            continue
         if photo_until(spec, i) is not None:
             base = max(base, exit_start(spec, i, 0.0) + exit_fly_length(spec, i))
     return _round2(base)
@@ -1883,7 +1951,15 @@ def last_photo_gone(spec: dict[str, Any], lead_in: float = 0.0) -> float:
     photos = spec.get("photos") or []
     if not photos:
         return 0.0
-    return max(window_end(spec, i, lead_in) for i in range(len(photos)))
+    last = 0.0
+    for i in range(len(photos)):
+        # A switched-off photo is not on screen, so it cannot be the reason the slide is
+        # still running. When every photo is off the answer is 0.0 — the slide is then its
+        # background, and `collage_duration` keeps the hold in front of it.
+        if photo_hidden(spec, i):
+            continue
+        last = max(last, window_end(spec, i, lead_in))
+    return last
 
 
 def collage_duration(spec: dict[str, Any]) -> float:
@@ -2281,6 +2357,23 @@ def photo_state(spec: dict[str, Any], i: int, t: float, lead_in: float = 0.0, as
         # because "no exit" plus a dragged lane edge is the lane saying *gone*, and
         # inventing a fade here is a look nobody asked for.
         st["alpha"] = 0.0
+    # …and the photo's own extras, applied last so they scale what is visible instead of
+    # fighting the curves: `opacity` dims the composited result the way a layer's slider
+    # does, `hidden` takes it out of the frame entirely (its slot, order and timing all
+    # stay), and a mirror is folded into the transform the stage already writes — a
+    # horizontal flop is scaleX negated, a vertical flip is that same negation plus a
+    # half turn, which is what `rotate() scale() scaleX()` composes to. Both engines read
+    # the same three answers here, so the bar, the preview and the MP4 cannot disagree.
+    if photo_hidden(spec, i):
+        st["alpha"] = 0.0
+    else:
+        st["alpha"] = st["alpha"] * photo_opacity(spec, i)
+    fliph, flipv = photo_mirror(spec, i)
+    if fliph:
+        st["scaleX"] = -st["scaleX"]
+    if flipv:
+        st["scaleX"] = -st["scaleX"]
+        st["rot"] = st["rot"] + 180.0
     return st
 
 
@@ -2752,9 +2845,26 @@ def normalize_collage(item: dict[str, Any]) -> dict[str, Any] | None:
         leave = _authored_seconds(p.get("leave"))
         if leave is not None and until is not None and leave >= until:
             leave = None
+        # The per-photo extras. A default is not written — a photo that is opaque,
+        # unmirrored, visible and unlocked keeps exactly the fields it always had, which is
+        # what makes an old project render the same bytes it did before these existed.
+        opacity = p.get("opacity")
+        try:
+            opacity = float(opacity) if opacity is not None and not isinstance(opacity, bool) else None
+        except (TypeError, ValueError):
+            opacity = None
+        if opacity is not None and math.isfinite(opacity) and opacity < OPACITY_MAX:
+            opacity = max(OPACITY_MIN, min(OPACITY_MAX, opacity))
+        else:
+            opacity = None
         entry = {"path": path, "name": str(p.get("name") or "")}
         if delay is not None:
             entry["delay"] = delay
+        if opacity is not None:
+            entry["opacity"] = round(opacity, 3)
+        for key in ("flipH", "flipV", "hidden", "locked"):
+            if p.get(key) is True:
+                entry[key] = True
         if at is not None:
             entry["at"] = at
         if land is not None:
@@ -3856,6 +3966,11 @@ def collage_graph(item: dict[str, Any], width: int, height: int, fps: float,
             lines.append(f"[{prev}][sp{i}f]overlay=x=0:y=0:enable='lt(t,0)'[o{i}];")
             prev = f"o{i}"
 
+        # A switched-off photo: every overlay of this sprite is refused. The chain is
+        # still built and still consumed — FFmpeg wants that — but `enable='lt(t,0)'` is
+        # the same answer the graph already gives a photo whose window fell between two
+        # frames, and it costs nothing per frame.
+        off = ":enable='lt(t,0)'" if photo_hidden(spec, i) else ""
         m, t_, sh = f"m{i}", f"t{i}", f"s{i}"
         # Depth push-back dims the mat itself (the shadow silhouette is black
         # either way): the ladder drives a per-photo eq (multiplicative, the
@@ -3868,8 +3983,18 @@ def collage_graph(item: dict[str, Any], width: int, height: int, fps: float,
         photo = spec["photos"][i] if i < len(spec["photos"]) else {}
         look = picture_look(photo, photo_w, photo_h)
         crop_chain = ",".join(crop_filters(normalize_crop({"crop": photo.get("crop")})))
-        pre = ",".join(x for x in (crop_chain, look) if x)
+        # The mirror flips the picture, not the mat: it goes after the crop and before the
+        # scale, so the frame, the shadow and the shape mask stay upright around a photo
+        # that has been turned round. Twin of the scaleX/rot fold in photo_state().
+        fliph, flipv = photo_mirror(spec, i)
+        mirror_chain = ",".join(x for x in ("hflip" if fliph else "", "vflip" if flipv else "") if x)
+        pre = ",".join(x for x in (crop_chain, look, mirror_chain) if x)
         pre = (pre + ",") if pre else ""
+        # One opacity for the whole sprite, applied before the shadow split so the
+        # silhouette dims with the picture it belongs to (a solid shadow under a half-visible
+        # photo is a shadow nobody photographs).
+        opacity = photo_opacity(spec, i)
+        opacity_seg = "" if opacity >= 1.0 else f",colorchannelmixer=aa={_n(opacity)}"
         use_shadow = fr.get("shadow") is not False and fr["shape"] != "none"
         mask = _shape_mask(fr, mat_w, mat_h)
         # 'native' shape shows the WHOLE photo (contain), letterboxing into the
@@ -3901,7 +4026,7 @@ def collage_graph(item: dict[str, Any], width: int, height: int, fps: float,
             lines.append(
                 f"[{inp}:v]{pre}{scale_chain},"
                 f"pad={mat_w}:{mat_h}:{border}:{border}:color={pad_color},{still_loop}"
-                f"{dim_seg}{look_seg}format=rgba{mask},split[{m}a][{m}b];"
+                f"{dim_seg}{look_seg}format=rgba{opacity_seg}{mask},split[{m}a][{m}b];"
             )
             lines.append(f"[{m}b]pad={cw}:{ch}:{mat_x}:{mat_y}:color=black@0.0[{t_}];")
             lines.append(
@@ -3913,7 +4038,7 @@ def collage_graph(item: dict[str, Any], width: int, height: int, fps: float,
             lines.append(
                 f"[{inp}:v]{pre}{scale_chain},"
                 f"pad={mat_w}:{mat_h}:{border}:{border}:color={pad_color},{still_loop}"
-                f"{dim_seg}{look_seg}format=rgba{mask},pad={cw}:{ch}:{mat_x}:{mat_y}:color=black@0.0[sp{i}];"
+                f"{dim_seg}{look_seg}format=rgba{opacity_seg}{mask},pad={cw}:{ch}:{mat_x}:{mat_y}:color=black@0.0[sp{i}];"
             )
         lines.append(f"[sp{i}]{mid},format=rgba[sp{i}f];")
         # A split into sparse streams makes framesync seek ahead to the first
@@ -3942,7 +4067,7 @@ def collage_graph(item: dict[str, Any], width: int, height: int, fps: float,
             x_expr = f"{_n(ax_px - max_w / 2)}{ex_x}{extra_x}{mo_x}"
             y_expr = f"{_n(ay_px - max_h / 2)}{fall}{ex_y}{extra_y}{mo_y}"
             visible = enable_expr([[max(0.0, t0 - 0.003), None if t_end is None else t_end + 0.003]])
-            lines.append(f"[{prev}][lv{i}_compact]overlay=x='{x_expr}':y='{y_expr}'{visible}[o{i}];")
+            lines.append(f"[{prev}][lv{i}_compact]overlay=x='{x_expr}':y='{y_expr}'{visible}{off}[o{i}];")
             prev = f"o{i}"
             continue
         if len(levels) > 1:
@@ -3999,7 +4124,7 @@ def collage_graph(item: dict[str, Any], width: int, height: int, fps: float,
                 # a level can be reused in several non-adjacent windows).
                 selection = f"select='{select_expr(windows)}'," if len(levels) > 1 and enable else ""
                 lines.append(f"[{src}]{selection}scale={W}:{H}{rot_seg}[lv{i}_{k}];")
-            lines.append(f"[{prev}][lv{i}_{k}]overlay=x='{x_expr}':y='{y_expr}'{enable}[{out}];")
+            lines.append(f"[{prev}][lv{i}_{k}]overlay=x='{x_expr}':y='{y_expr}'{enable}{off}[{out}];")
             prev = out
 
     # Virtual camera over the composed scene — the last thing before the

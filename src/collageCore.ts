@@ -862,6 +862,21 @@ export interface CollagePhoto extends CollagePhotoLook {
    *  of a block means to the hand dragging it. With no exit chosen it is a cut
    *  (the photo stops being composited); with one, the fly is read back from it. */
   until?: number
+  /** How see-through this photo is, 0.05–1. Missing = 1 (the picture, not a watermark).
+   *  One number the layer slider writes, the stage multiplies `alpha` by, and the render
+   *  multiplies the sprite's alpha by. */
+  opacity?: number
+  /** Mirror the picture itself, not its mat: the frame, the shadow and the shape mask stay
+   *  upright around it. Two flags, because a flop and a flip are different requests. */
+  flipH?: boolean
+  flipV?: boolean
+  /** Switched off: the photo keeps its slot, its order and its timing, and nothing of it is
+   *  composited. This is the bar's eye button and the solo, and the reason the slide does
+   *  not stay open for a photo nobody can see. */
+  hidden?: boolean
+  /** Editor state: no group edit moves, sizes, rotates or reorders a locked photo. Kept on
+   *  save like `animLock`, read by the popup and never by the render. */
+  locked?: boolean
   /** Mat size multiplier for this photo (1 = the layout's default width,
    *  0.5 = half, 3 = 300%). Missing = 1. */
   size?: number
@@ -2186,6 +2201,47 @@ export function photoLand (spec: CollageSpec, i: number): number | undefined {
   return Number.isFinite(v) && v > 0 ? v : undefined
 }
 
+export const OPACITY_MIN = 0.05
+export const OPACITY_MAX = 1
+
+function photoField (spec: CollageSpec, i: number, key: keyof CollagePhoto): unknown {
+  const p = spec.photos?.[i] as unknown as Record<string, unknown> | undefined
+  return p ? p[key] : undefined
+}
+
+/** How see-through photo i is, 0.05–1. Missing, junk or a boolean is 1: the photo is the
+ *  picture, not a watermark. Mirrors `photo_opacity()` in backend/app/collage.py. */
+export function photoOpacity (spec: CollageSpec, i: number): number {
+  const raw = photoField(spec, i, 'opacity')
+  if (raw === undefined || raw === null || typeof raw === 'boolean') return 1
+  const v = Number(raw)
+  if (!Number.isFinite(v)) return 1
+  return Math.max(OPACITY_MIN, Math.min(OPACITY_MAX, v))
+}
+
+/** (horizontal, vertical) mirror of photo i — two independent flags, because a flop and a
+ *  flip mean different things to the person asking and `scaleX: -1` carries only one. */
+export function photoMirror (spec: CollageSpec, i: number): [boolean, boolean] {
+  return [photoField(spec, i, 'flipH') === true, photoField(spec, i, 'flipV') === true]
+}
+
+/** Is photo i switched off? Its slot, order and timing stay; nothing of it is composited,
+ *  and it does not hold the slide open. */
+export function photoHidden (spec: CollageSpec, i: number): boolean {
+  return photoField(spec, i, 'hidden') === true
+}
+
+/** Editor state: a locked photo takes no group edit. The render never reads it, but — like
+ *  `animLock` — it has to survive the save or the lock silently unlocks on reopen. */
+export function photoLocked (spec: CollageSpec, i: number): boolean {
+  return photoField(spec, i, 'locked') === true
+}
+
+/** The one question the timing maths asks about `hidden`: does this photo count? */
+export function photoVisible (spec: CollageSpec, i: number): boolean {
+  return !photoHidden(spec, i)
+}
+
 /** Photo i's authored "departure begins" instant — mirrors `photo_leave()`. */
 export function photoLeave (spec: CollageSpec, i: number): number | undefined {
   const value = spec.photos?.[i]?.leave
@@ -2227,7 +2283,12 @@ export function lastPhotoGone (spec: CollageSpec, leadIn = 0): number {
   const n = spec.photos?.length ?? 0
   if (!n) return 0
   let last = 0
-  for (let i = 0; i < n; i++) last = Math.max(last, windowEnd(spec, i, leadIn))
+  for (let i = 0; i < n; i++) {
+    // A switched-off photo is not on screen, so it cannot be the reason the slide is still
+    // running; all photos off is 0.0 and the hold in front of it is the slide.
+    if (photoHidden(spec, i)) continue
+    last = Math.max(last, windowEnd(spec, i, leadIn))
+  }
   return last
 }
 
@@ -2246,7 +2307,7 @@ export function exitTotal (spec: CollageSpec): number {
   if (!n) return 0
   let worst = 0
   for (let i = 0; i < n; i++) {
-    if (exitMode(spec, i) === 'none') continue
+    if (exitMode(spec, i) === 'none' || photoHidden(spec, i)) continue
     worst = Math.max(worst, exitOffset(spec, i) + exitFlyLength(spec, i))
   }
   return worst
@@ -2269,6 +2330,7 @@ export function baseDuration (spec: CollageSpec): number {
   let last = 0
   let animated = false
   for (let i = 0; i < photos.length; i++) {
+    if (photoHidden(spec, i)) continue  // not on screen to wait for
     const anim = photoAnim(spec, i)
     if (anim !== 'none') animated = true
     last = Math.max(last, photoStart(spec, i, 0) + entranceLength(spec, i))
@@ -2279,6 +2341,8 @@ export function baseDuration (spec: CollageSpec): number {
   // departures are consulted, so this cannot recurse: exitStart() reads
   // baseDuration() only for a photo that has no `until` of its own.
   for (let i = 0; i < photos.length; i++) {
+    // …and a hidden photo's authored stop is not a stop: it is not on screen to hold.
+    if (photoHidden(spec, i)) continue
     if (photoUntil(spec, i) !== undefined) {
       base = Math.max(base, exitStart(spec, i, 0) + exitFlyLength(spec, i))
     }
@@ -2524,6 +2588,19 @@ export function photoState (spec: CollageSpec, i: number, t: number, leadIn = 0,
   if (t < t0) st.alpha = 0
   else if (exMode !== 'none' && t >= exStart + exitFlyLength(spec, i)) st.alpha = 0
   else if (exMode === 'none' && photoUntil(spec, i) !== undefined && t >= exStart) st.alpha = 0
+  // …and the photo's own extras, last, so they scale what is visible instead of fighting
+  // the curves: opacity dims the composited result the way a layer's slider does, hidden
+  // takes the picture out of the frame, and a mirror rides the transform the stage already
+  // writes — a flop negates scaleX, a vertical flip is that same negation plus a half turn
+  // (rotate(180)·scaleX(-1) is exactly scaleY(-1)). The render reaches the same pixels with
+  // `colorchannelmixer=aa`, `hflip`/`vflip` and a refused overlay.
+  if (photoHidden(spec, i)) st.alpha = 0
+  else st.alpha = st.alpha * photoOpacity(spec, i)
+  {
+    const [flipH, flipV] = photoMirror(spec, i)
+    if (flipH) st.scaleX = -st.scaleX
+    if (flipV) { st.scaleX = -st.scaleX; st.rot = st.rot + 180 }
+  }
   // An authored stop is a stop even when nothing was picked to leave with: the
   // photo is simply not composited after it. A cut, not a fade — 'none' plus a
   // dragged lane edge is the lane saying *gone*, and inventing a look nobody asked
@@ -2975,6 +3052,14 @@ export function normalizeCollage (raw: unknown): CollageSpec | undefined {
       // it has to survive the save or the lock silently unlocks on reopen — in
       // both engines, which is why python's validator keeps the same key
       ...(p.animLock === true ? { animLock: true } : {}),
+      // The per-photo extras. A default is never written, so a slide that has none of them
+      // keeps exactly the fields it always had — an old project renders the same bytes.
+      ...(typeof p.opacity === 'number' && Number.isFinite(p.opacity) && p.opacity < OPACITY_MAX
+        ? { opacity: Math.round(Math.max(OPACITY_MIN, Math.min(OPACITY_MAX, p.opacity)) * 1000) / 1000 } : {}),
+      ...(p.flipH === true ? { flipH: true } : {}),
+      ...(p.flipV === true ? { flipV: true } : {}),
+      ...(p.hidden === true ? { hidden: true } : {}),
+      ...(p.locked === true ? { locked: true } : {}),
       ...(isExitChoice(p.exit) ? { exit: p.exit as CollageExitChoice } : {}),
       ...(p.animDir === 1 ? { animDir: 1 as const } : p.animDir === 0 ? { animDir: 0 as const } : {}),
       ...(Number.isFinite(Number(p.animSpeed)) && Number(p.animSpeed) > 0
