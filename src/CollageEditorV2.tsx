@@ -240,7 +240,7 @@ export function CollageEditorV2({
                     <input type="number" min={0} step={String(1 / rate)} value={photoLeave(spec, lead) ?? ''} placeholder="auto"
                            onChange={event => setLaneSeconds(lead, 'leave', event.target.value)}/><b>s</b></label>
                   <label title="The instant this photo appears. Blank = the pile's stagger."><span>Appears at</span>
-                    <input type="number" min={0} step={String(1 / rate)} value={photoUntil(spec, lead) === undefined && photoWindow(spec, lead).start ? photoWindow(spec, lead).start.toFixed(3) : ''} placeholder="auto"
+                    <input type="number" min={0} step={String(1 / rate)} value={focus.at ?? ''} placeholder="auto"
                            onChange={event => setLaneSeconds(lead, 'at', event.target.value)}/><b>s</b></label>
                   <label title="The instant this photo is fully gone, which is where the slide can end."><span>Gone by</span>
                     <input type="number" min={0} step={String(1 / rate)} value={photoUntil(spec, lead) ?? ''} placeholder="auto"
