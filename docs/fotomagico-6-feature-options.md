@@ -515,3 +515,64 @@ three-photo project saved through `POST /api/projects` (with `title` and `chapte
 database round trip), rendered by the job queue to 7.00 s, answers `ffmpeg -i` with *Opening 0–5s* and
 *The end 5–7s* — the additive timeline, named by the person rather than by the file — and the decoded
 frames go red, green, blue across that boundary, so the atom sits on the cut.
+
+---
+
+## 7. Tier B, measured against this code
+
+The list above was written from the comparison, not from the repository. This section is the same
+nine items read against what the code already does, because three of them are much cheaper than they
+look and two are more expensive. What follows is from grepping and reading this branch; the counts are
+as of A6 landing.
+
+| Item | What is already in the code | The work that is actually left | Parity risk | Verdict |
+| --- | --- | --- | --- | --- |
+| **B8 Marker studio** | The beat engine is **done and twinned**: `next_beat()` (`backend/app/collage.py:1122`) ↔ `nextBeat()` (`src/collageCore.ts:1900`), beat-sync stored on the collage spec and wired to a checkbox (`src/App.tsx:5959`), `detect_beats()` in the renderer, `GET /api/media/beats` with a cache (`backend/app/main.py:639`), and a waveform the karaoke editor already draws | Authoring UI only: tap-to-add, offset, every 2/4 bars, inactive markers, "apply to the slides above" (which is a bulk write of the same `beats`/`beatSync` fields) | **None** — it edits timing data the cascade already consumes | **Take first** |
+| **B6 Animation Assistant** | Selection infrastructure is broad (`selectedIds` appears 31 times in `src/App.tsx` alone) and A4 shipped a real bulk patch over it (Match/Copy, `283871c`); the bulk bar's steppers exist | A dialog that writes the same switches the per-slide editor writes, plus the portrait/panorama rule and the "new media too" default | **None** — no new data, no new render path | **Take second** |
+| **B4 Picture masks** | The hard half exists: the lasso writes a PGM and composites with `alphamerge`+`overlay` (`backend/app/picture_crop.py:305,321`) | Accept a library image as the mask source; restrict the animation to position/zoom/rotation (FotoMagico's own limit); a picker in the look editor | **Low** — Chromium does `mask-image` with `mask-mode: luminance`, so the preview can be honest rather than approximate | **Take third** |
+| **B2 Film/video looks** | 20 look presets across 5 groups including *Retro & film*, 13 range-checked params, one registry read by both engines (`registry/picture-filters.json`, `cssFilter()` at `src/pictureFilters.ts:207`), and a seeded random **already twinned and tested** (`hash01`, `backend/tests/test_collage_twin.py`) | A time axis (today every parameter is a constant), then per-effect work | **Split**: flicker, jitter and a vignette pulse are brightness/geometry over frames and CSS can match them exactly; grain, scratches and scanlines are pixel-level and CSS cannot | **Take B2-lite** (flicker + jitter + pulse), defer grain |
+| **B1 Effects as a stack** | The text side is already a stack (`TextFxLayer[]`, `layersOf`, a 72-entry registry with categories) so the *pattern* exists to copy; `.effect` is read 57 times but in only 4 files (App.tsx 19, textFx.ts 17, TextEffectBrowser.tsx 12, TextMotionEditor.tsx 8) | An identity-preserving migration: `effect` + look params → an ordered list whose default is exactly today's single value | Low while the stack holds only CSS-expressible operations (filter chain + transform compose in both worlds); high the moment B2's grain joins it | **Do it after B2-lite**, not before |
+| **B9 Snippets** | A5 inserts slides at the playhead (`7e87cc7`), A6 gives each one a name, and three registries already load JSON at import | `snippet: slides[]` in a registry + expand-after-selection | None for rendering; a snippet must be *defined* in project terms, which is where A6's names pay off | **Take when B6 exists** — a template is a bulk insert |
+| **B5 Snapping and guides** | Nothing *spatial*: the `snap` that exists is temporal — `snapSeconds()` (`src/CollageLaneMath.ts:36`) quantises the timing lanes to the frame grid, and the same idea snaps a word to a beat | Drag math against stage edges, centres and neighbour bounds, Ctrl to suppress | Drag math against stage edges, centres and neighbour bounds, Ctrl to suppress | **None** — it never reaches the exported film | Small win, anytime |
+| **B3 Blend modes** | Nothing: no `blend=`, no `premultiply` anywhere in `backend/app` | A per-photo blend, chained 12 times at output resolution | **The trap in the table**: FFmpeg blends premultiplied, CSS blends straight, and the difference shows up exactly where a duotone wash is most wanted. A `duotone` preset already covers the common ask | Prototype one photo over the bed before committing |
+| **B7 Three audio lanes** | Per-track trim/fade/loudness/truePeak on `AudioTrack`, the envelope math, and three mentions of ducking already | A lane *kind* (music/ambience/narration) and a percentage | Audio has no twin test at all — the browser preview and `amix` are not held to each other today | **Fix the audio parity harness first** |
+
+### Recommendation
+
+**B8, then B6, then B4 — with B2-lite allowed to overlap.** The reason is not ambition, it is risk
+accounting: those three add nothing the exported film has to agree about, so the parity machine that
+every previous item had to be built for is simply not in the way. B8 in particular is the rare case
+where the hard half is already shipped and tested, and the remaining work is the part the person
+actually touches.
+
+1. **B8 — Marker studio.** Ship it as an editor over `spec.beats`, not a new timing model. Tap-to-add
+   writes a beat; `⌥`-drag offsets the set; "every 2/4 bars" fills from the offset and the detected BPM;
+   "apply to the slides above" is a bulk write of the same field (so B6 is a dependency only in the
+   loosest sense). Reuse the karaoke waveform strip that already exists rather than drawing a second
+   time axis. Test in the currency the engine already speaks: `next_beat` given the authored markers,
+   the cascade landing on the snapped time, and a rendered frame where the photo has arrived.
+2. **B6 — Animation Assistant.** One dialog, one bulk patch, the switches the inspector already
+   writes. The rules worth encoding are FotoMagico's own (portrait shots get a different zoom
+   direction than panoramas; fill vs fit per orientation), because they are the part a person cannot
+   remember for 60 photos.
+3. **B4 — Picture masks.** Start from `lasso_mask_pgm()`: convert a chosen library image to a
+   grayscale PGM on the same path the lasso already uses, feed `alphamerge`, and animate *only* the
+   mask's position, zoom and rotation. The constraint is the feature: it keeps the graph shape the
+   lasso proved and the preview expressible as `mask-image`.
+4. **B2-lite — the moving parts of film.** Flicker (a brightness ramp driven by the frame counter,
+   the same `on` trick `zoompan` already uses at `backend/app/renderer.py:92`), jitter (a seeded
+   per-frame offset from the existing `hash01`), and a vignette pulse. Grain, scratches and scanlines
+   wait for a canvas preview, and saying so is better than shipping a preview that lies.
+
+### What would change this ranking
+
+- If `hash01` had not already been twinned and tested, B2 would have dropped below B4: a per-frame
+  pseudo-random in two languages is the whole feature, and it is already paid for.
+- If someone wants real double exposures (B3), the answer is a measurement, not an opinion: composite
+  one photo over the colour bed with `blend=all_mode=screen` and with CSS `mix-blend-mode: screen`,
+  diff the pixels, and only then decide whether the gap can be closed with `premultiply`.
+- B7 stays last while the browser preview and the render's `amix` have no twin test; a lane model
+  built on an unverified audio path is a second problem waiting to happen.
+- The two habits from section 6 are still open and still cheap: has 133 GL entries and **no** `audio` field, and `soundtrack_fade_window(soundtrack, total_duration)` takes no
+  transition at all — so a crossfade and a wipe fade the music identically. One field per transition
+  group and one parameter to that function is the whole change.
