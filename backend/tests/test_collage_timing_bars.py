@@ -6,7 +6,7 @@ measured in `test_collage_photo_window.py` (it is the same `CollageLaneMath` the
 uses); what is measured here is the bar's *contract with the spec*, because that is where a
 timing feature silently becomes a decoration:
 
-* every boundary it draws comes from the engine's own `photoWindow`, so the bar cannot show
+* every boundary it draws comes from the engine's own `photoEdges`, so the bar cannot show
   a moment the render does not clip to;
 * the first drag on a row freezes **all four** boundaries, because a bar whose left edge is
   authored while its arrival still comes from the pile's running total moves on its own the
@@ -47,14 +47,14 @@ class CollageTimingBarTests(unittest.TestCase):
         cls.app = _text(APP)
 
     def test_the_bar_asks_the_engine_for_all_four_boundaries(self) -> None:
-        """Not a remembered number: the four lines are `photoWindow`'s output."""
-        for name in ("photoWindow", "photoAt", "photoLand", "photoLeave", "photoUntil",
+        """Not a remembered number: the four lines are `photoEdges`'s output."""
+        for name in ("photoEdges", "photoAt", "photoLand", "photoLeave", "photoUntil",
                      "entranceLength", "exitFlyLength", "exitMode"):
             self.assertTrue(name in self.bar, f"the bar stopped asking the engine about {name}")
-        self.assertIn("photoWindow(spec, i, 0)", self.bar,
+        self.assertIn("photoEdges(spec, i, 0)", self.bar,
                       "windowOf must read the engine's window, which is what the render clips to")
         # and those helpers must actually exist on the engine side
-        for name in ("photoLand", "photoLeave", "photoWindow", "lastPhotoGone", "quantiseSeconds"):
+        for name in ("photoLand", "photoLeave", "photoEdges", "lastPhotoGone", "quantiseSeconds"):
             self.assertRegex(self.core, rf"export function {name}\b", f"{name} is not in collageCore.ts")
 
     def test_a_drag_freezes_the_whole_window(self) -> None:

@@ -4,7 +4,7 @@
 // (`CollageTimingLanes.tsx`) could only pin a photo's first and last instant, which left
 // two things unsayable: how long the entrance should take once the photo is on screen,
 // and where a departure begins once its length is set. Both engines already answer all
-// four (`photo_window()` in `backend/app/collage.py`, `photoWindow()` in
+// four (`photo_window()` in `backend/app/collage.py`, `photoEdges()` in
 // `collageCore.ts`) — the render clips each overlay to exactly these numbers — so the bar
 // is drawn from them rather than from anything it remembers, and a row can only ever show
 // what the MP4 will do.
@@ -17,7 +17,7 @@
 // owns the photo again.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CollageSpec } from './collageCore'
-import { entranceLength, exitChoice, exitFlyLength, exitMode, moveSpan, photoAt, photoCurve, COLLAGE_CURVE_LABELS, photoLand, photoLeave, photoStart, photoUntil, photoWindow } from './collageCore'
+import { entranceLength, exitChoice, exitFlyLength, exitMode, moveSpan, photoAt, photoCurve, COLLAGE_CURVE_LABELS, photoLand, photoLeave, photoStart, photoUntil, photoEdges } from './collageCore'
 import { LANE_FPS, MIN_WINDOW, dragBoundary, nextSelection, pinBoundary, slideGroup, slideWindow } from './CollageLaneMath'
 import type { LaneEdge, LaneRect, LaneWindow } from './CollageLaneMath'
 
@@ -70,7 +70,7 @@ interface Held {
 
 /** The window as the engine computes it, ordered and floored so a bar always has width. */
 function windowOf (spec: CollageSpec, i: number): LaneWindow {
-  const win = photoWindow(spec, i, 0)
+  const win = photoEdges(spec, i, 0)
   const start = Math.max(0, win.start)
   const land = Math.max(start + MIN_WINDOW, win.land)
   const leave = Math.max(land, win.leave)

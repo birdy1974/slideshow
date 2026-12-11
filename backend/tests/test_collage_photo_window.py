@@ -253,8 +253,13 @@ class PopupWiringTest(unittest.TestCase):
         cls.core = (REPO / "src" / "collageCore.ts").read_text()
 
     def test_the_lane_asks_the_engine_instead_of_remembering(self) -> None:
-        for helper in ("photoStart", "photoAt", "photoUntil", "exitStart", "exitFlyLength", "entranceLength"):
+        # `photoWindow` is in the list because the lane no longer keeps its own: the pair the block
+        # draws is the pair the write freezes, and both are the engine's answer (`windowEnd`), so the
+        # bar, the write and the render cannot come to mean three different windows.
+        for helper in ("photoWindow", "photoAt", "photoUntil", "exitFlyLength", "entranceLength"):
             self.assertIn(f"{helper}(", self.lane, f"{helper}() must be the lane's source of truth")
+        self.assertNotIn("function photoWindow", self.lane,
+                         "the lane may read the window, not re-derive it")
         self.assertIn("from './collageCore'", self.lane,
                       "the lane reads the shared engine, so it cannot drift from the render")
         self.assertNotIn("baseDuration", self.lane, "the lane draws windows, it does not schedule them")
@@ -273,6 +278,15 @@ class PopupWiringTest(unittest.TestCase):
                          "the outer box is not a ruler: it also holds the name and value columns")
         self.assertNotIn("setPointerCapture", self.lane,
                          "capture retargets the events the window listener is already handling")
+        # …and the ruler's scale belongs in that snapshot. A body drag writes `at` before it writes
+        # `until`, and that first write re-derives the slide's length, so a pointer move measured
+        # against the *live* span would move the block by the difference between the two rulers
+        # instead of by the distance the pointer travelled.
+        # (`test_collage_hold_regression.py` covers the freeze itself; this is the component half.)
+        self.assertRegex(self.lane, r"drag\.current = \{[\s\S]{0,300}span,",
+                         "the span the drag began on is captured with the pointer and the two times")
+        self.assertNotIn("(held.rect, span,", self.lane,
+                         "the drag maths reads the snapshot, never the live span")
 
     def test_the_exit_end_of_a_lane_says_which_exit_it_ends(self) -> None:
         self.assertIn("exitChoice(spec, i)", self.lane, "the right edge ends an exit, so it names it")
@@ -301,8 +315,13 @@ class PopupWiringTest(unittest.TestCase):
 
     def test_the_popup_writes_both_fields_as_seconds(self) -> None:
         self.assertIn("'at' | 'until'", self.app, "setPhotoLane has to accept the lane's two fields")
-        self.assertIn("lane === 'at' || lane === 'until'", self.app)
-        self.assertRegex(self.app, r"Math\.round\(Math\.min\(600[^\n]*\) \* 1000\) / 1000")
+        self.assertIn("lane === 'at' || lane === 'until'", self.app,
+                     "a timing write stays on its own row instead of expanding over the selection")
+        self.assertIn("writePhotoWindow(specNow(), index, lane, value)", self.app,
+                      "and it goes through the engine that pins the windows on screen")
+        # The rounding is the engine's now, so there is one clamp for the lane, the stepper and the
+        # group drag to share. `backend/app/collage.py` normalises the same way on load.
+        self.assertRegex(self.core, r"Math\.round\(Math\.min\(600[^\n]*\) \* 1000\) / 1000")
         self.assertRegex(self.app, r"<CollageTimingLanes[\s\S]{0,400}onChange=\{\(i, lane, value\) => setPhotoLane")
 
     def test_both_normalisers_round_and_validate_the_same_way(self) -> None:
@@ -639,7 +658,7 @@ class FourBoundaryLaneTests(unittest.TestCase):
     The lane that shipped could only say when a photo appears and when it is gone, so a
     person who wanted the entrance to finish before the picture sits still — or wanted to
     move a departure without moving its length — had no handle for it. Four authored times
-    is the model both engines now share (`photo_window()` in `collage.py`, `photoWindow()`
+    is the model both engines now share (`photo_window()` in `collage.py`, `photoEdges()`
     in `collageCore.ts`), and this measures the pointer maths that writes them against an
     independent transcription of the rules it is meant to implement: hold the neighbours,
     keep the gap, stay inside the lane, land on a whole frame.

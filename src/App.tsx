@@ -17,7 +17,8 @@ import type { EtaSample, JobKind, RenderRate } from './renderEstimate'
 import type { MediaItem } from './mediaItem'
 import { animHasDirection, animLabelOf, animSpeed, ANIM_FAMILIES, COLLAGE_GEOM_CHOICES,
   COLLAGE_LOOK_ENTRANCE_CHOICES, collageAnimRows, collageShuffle, COLLAGE_EXIT_ROWS, animHintOf, exitChoice, entranceLength, COLLAGE_REVEAL_CHOICES, COLLAGE_REVEAL_GEOM, isCollageReveal, revealMaskStyle, MAX_COLLAGE_PHOTOS, MOTION_AMOUNT_MAX, MOTION_AMOUNT_MIN, MOTION_DURATION_MAX, MOTION_DURATION_MIN, MOVE_RANGE, TURN_RANGE, ZOOM_RANGE_MIN, ZOOM_RANGE_MAX, FOCUS_DEFAULT, COLLAGE_LOOK_ANIMS, COLLAGE_TARGET_MOTIONS, COLLAGE_SCALE_MOTIONS, COLLAGE_TEMPLATES, bgBlurCssPx, bgFitStyle, cameraState, collageDuration, collageTemplate, defaultDelay, arrangementSlots, exitSpeed, exitTotal, frameBorderFrac, frameClipPath, freeDragCenter, freeFromDisplayed, matFilterCss, matHeight, normalizeCollage, photoDelay, photoFrame, photoShape, photoSize, photoStart, photoState, photoAnim, photoAspect, photoLookAnim, photoLookState, photoMatHeight, photoMotion, photoMove, photoTilt, photoTurnTo, photoZoomTo, photoFocus, photoEnd, hasFocus, focusShift, pinAnchor, placements, pointerAngle, rotateDragTilt, rotateKnobLift, scaleAllPhotoSizes, selectionAfterMove, selectionAfterRemove, setPhotoRot, setPhotoSize, slideLocalBeats, type CollageAnim, type CollageAnimFamily, type CollageAnimation,
-  captionFontFamily, captionLayout, COLLAGE_BG_FITS, lastPhotoGone, photoCaption, photoHidden, photoWindow, type CollageCaption, type CollageBgFit, type CollageExit, type CollageFrameShape, type CollageLookAnim, type CollageMotion, type CollagePhoto, type CollageShape, type CollageSpec, type CollageStickers } from './collageCore'
+  writePhotoWindow,
+  captionFontFamily, captionLayout, COLLAGE_BG_FITS, lastPhotoGone, photoCaption, photoHidden, photoEdges, type CollageCaption, type CollageBgFit, type CollageExit, type CollageFrameShape, type CollageLookAnim, type CollageMotion, type CollagePhoto, type CollageShape, type CollageSpec, type CollageStickers } from './collageCore'
 import { MovieEditor, movieIsTrimmed, movieKeptLabel } from './MovieEditor'
 import { CollageEditorV2 } from './CollageEditorV2'
 import { CollageMatchPanel } from './CollageMatchPanel'
@@ -2381,7 +2382,7 @@ function App() {
     let moved = false
     let halves: { left: CollagePhoto[]; right: CollagePhoto[] } | null = null
     if (photos.length) {
-      const windows = photos.map((_p, i) => photoHidden(spec as CollageSpec, i) ? null : photoWindow(spec as CollageSpec, i))
+      const windows = photos.map((_p, i) => photoHidden(spec as CollageSpec, i) ? null : photoEdges(spec as CollageSpec, i))
       const plan = planSplit(windows, total, cut)
       if (plan.impossible) { notify('Nothing to split here — one half would be an empty slide'); return }
       cut = plan.cut
@@ -5057,7 +5058,18 @@ function CollageEditor({ item, isNew = false, stacked = false, livePatch, onSave
   /** One photo's enter / while / exit lane. An empty value means "inherit the
    *  collage's setting" and removes the override again, so a photo follows
    *  later changes to the collage-wide animation. */
-  const setPhotoLane = (index: number, lane: 'anim' | 'animDir' | 'animSpeed' | 'animLock' | 'exit' | 'motion' | 'lookAnim' | 'at' | 'until', value: string) => forSelected(index, target => {
+  const setPhotoLane = (index: number, lane: 'anim' | 'animDir' | 'animSpeed' | 'animLock' | 'exit' | 'motion' | 'lookAnim' | 'at' | 'until', value: string) => {
+    // A timing write is not a per-photo tweak like the others: it re-derives the shared schedule
+    // that every other row's window is measured against. `writePhotoWindow` pins what is on screen
+    // while it changes one edge, and the write stays on this row — a group drag already sends every
+    // member separately, with its own amount, so expanding it here would overwrite them all with the
+    // anchor's number. That was the bug: dragging one block along with the group moved the group to
+    // the same window instead of shifting each row by its own distance.
+    if (lane === 'at' || lane === 'until') {
+      setSpec({ photos: writePhotoWindow(specNow(), index, lane, value) })
+      return
+    }
+    forSelected(index, target => {
     setSpec({
       photos: photosNow().map((p, i) => {
         if (i !== target) return p
@@ -5071,14 +5083,6 @@ function CollageEditor({ item, isNew = false, stacked = false, livePatch, onSave
           else delete next.animSpeed
         }
         else if (lane === 'animLock') { if (value === '1') next.animLock = true; else delete next.animLock }
-        // The window's two edges, in seconds from the start of the collage. A blank
-        // value is not 0: it means "the schedule owns this one again", which is the
-        // only way a pinned photo goes back to being auto-staggered by hand.
-        else if (lane === 'at' || lane === 'until') {
-          const v = value === '' ? NaN : Number(value)
-          if (Number.isFinite(v) && v >= 0) next[lane] = Math.round(Math.min(600, v) * 1000) / 1000
-          else delete next[lane]
-        }
         else if (lane === 'exit') { if (value === '') delete next.exit; else next.exit = value as CollageExit }
         else if (lane === 'lookAnim') { if (value === 'none') delete next.lookAnim; else next.lookAnim = value as CollageLookAnim }
         else if (value === 'none') {
@@ -5094,7 +5098,8 @@ function CollageEditor({ item, isNew = false, stacked = false, livePatch, onSave
         return next
       }),
     })
-  })
+    })
+  }
   const setPhotoMotionAmount = (index: number, v: number) => setSpec({
     photos: photosNow().map((p, i) => i === index
       ? { ...p, motionAmount: v === 1 ? undefined : Math.max(MOTION_AMOUNT_MIN, Math.min(MOTION_AMOUNT_MAX, v)) }
@@ -5905,7 +5910,8 @@ function CollageEditor({ item, isNew = false, stacked = false, livePatch, onSave
                 its ends (the right one ends the photo's *exit*), Shift/Ctrl-click a spot
                 to pin the start or the stop there,
                 double-click the row to hand the photo back to the schedule. A row
-                nobody touches writes nothing at all. */}
+                nobody touches writes nothing at all; touching one pins the windows that are
+                already on screen, so it cannot move the others. */}
             <div className="collage-window-head">
               <span>When each photo is on screen</span>
               <small>Drag a block to move it, its left edge to set when it appears, its right edge to set when its exit has finished · snapped to the render's 25 fps frames · tick the box beside a number to edit several photos at once (their entrances, exits, size and windows all change together), or click the number for that photo alone</small>

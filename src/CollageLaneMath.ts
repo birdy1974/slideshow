@@ -142,7 +142,7 @@ export function groupShift (
  *
  * `start` is the arrival, `land` the instant the entrance is over, `leave` where the
  * departure begins and `gone` where it ends. The engine already knows all four
- * (`photo_window()` in `backend/app/collage.py`, `photoWindow()` in `collageCore.ts`);
+ * (`photo_window()` in `backend/app/collage.py`, `photoEdges()` in `collageCore.ts`);
  * this is the shape the bar drags.
  */
 export interface LaneWindow { start: number; land: number; leave: number; gone: number }

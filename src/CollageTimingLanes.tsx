@@ -13,11 +13,14 @@
 //
 // Leaving a row alone writes nothing at all: no `at`, no `until`, and the pile's
 // schedule owns the photo exactly as before. That is what makes the feature safe
-// on a slide that was never touched.
+// on a slide that was never touched. Touching one row is the other half: the write
+// (`writePhotoWindow` in `collageCore.ts`) pins the windows that are on screen, so
+// shortening one photo cannot slide its neighbours along with it — the schedule they
+// were following is shared. The row's `auto` button hands it back.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { CollageSpec } from './collageCore'
-import { entranceLength, exitChoice, exitFlyLength, exitMode, exitStart, photoAt, photoDelay, photoStart, photoUntil } from './collageCore'
-import { LANE_FPS, MIN_WINDOW, dragEdge, groupShift, moveWindow, nextSelection, pinStart, pinStop } from './CollageLaneMath'
+import { entranceLength, exitChoice, exitFlyLength, exitMode, photoAt, photoDelay, photoUntil, photoWindow } from './collageCore'
+import { LANE_FPS, dragEdge, groupShift, moveWindow, nextSelection, pinStart, pinStop } from './CollageLaneMath'
 import type { LaneRect } from './CollageLaneMath'
 
 // `groupShift` takes an fps as its 7th argument and the lane's two-edge drags are the
@@ -53,8 +56,12 @@ interface Drag {
   /** Which edge, or the body (both edges together). */
   kind: 'start' | 'end' | 'both'
   /** Pointer position and both times when the drag began, so the maths is always
-   *  measured from a snapshot and cannot drift across frames. */
+   *  measured from a snapshot and cannot drift across frames. The span of the ruler
+   *  belongs in that snapshot too: the first write of a body drag re-derives the
+   *  slide's length, and a pointer move measured against the new scale would move
+   *  the block by the difference rather than by the drag. */
   x0: number
+  span: number
   at: number
   until: number
   /** The track this row's block lives in, grabbed once at the start. Not the
@@ -76,13 +83,6 @@ function exitLabel (spec: CollageSpec, i: number): string {
   // *behaves* like, not what they called it.
   const named = choice === 'reverse' || choice === mode ? mode : `${choice} (its arrival, backwards)`
   return `${named} out · ${fly.toFixed(2)}s fly`
-}
-
-/** The photo's visible window as the engines see it, authored or not. */
-export function photoWindow (spec: CollageSpec, i: number): { from: number; to: number } {
-  const from = photoStart(spec, i, 0)
-  const to = exitStart(spec, i, 0) + exitFlyLength(spec, i)
-  return { from, to: Math.max(to, from + MIN_WINDOW) }
 }
 
 export function CollageTimingLanes({ spec, duration, selected, onSelected, onChange, fps = LANE_FPS }: CollageTimingLanesProps) {
@@ -140,7 +140,7 @@ export function CollageTimingLanes({ spec, duration, selected, onSelected, onCha
         })
       : []
     drag.current = {
-      index, kind, x0: event.clientX, rect: trackOf(event.currentTarget),
+      index, kind, x0: event.clientX, span, rect: trackOf(event.currentTarget),
       at: photoAt(spec, index) ?? win.from,
       until: photoUntil(spec, index) ?? win.to,
       group,
@@ -170,12 +170,12 @@ export function CollageTimingLanes({ spec, duration, selected, onSelected, onCha
       if (!held) return
       const to = event.clientX
       if (held.kind === 'both') {
-        const next = moveWindow(held.rect, span, held.x0, to, held.at, held.until, rate)
+        const next = moveWindow(held.rect, held.span, held.x0, to, held.at, held.until, rate)
         onChange(held.index, 'at', String(next.at))
         onChange(held.index, 'until', String(next.until))
         if (held.group.length) {
           // Same shift, own width, own clamp — see `groupShift`.
-          const moved = groupShift(held.rect, span, held.x0, to, { at: held.at, until: held.until }, held.group, rate)
+          const moved = groupShift(held.rect, held.span, held.x0, to, { at: held.at, until: held.until }, held.group, rate)
           held.group.forEach((g, k) => {
             onChange(g.index, 'at', String(moved[k].at))
             onChange(g.index, 'until', String(moved[k].until))
@@ -185,7 +185,7 @@ export function CollageTimingLanes({ spec, duration, selected, onSelected, onCha
       }
       // One edge at a time: the other end is left exactly where it is, which is
       // what makes the far edge a *start* or a *stop* and not a duration.
-      const value = dragEdge(held.rect, span, held.x0, to, held.at, held.until, held.kind, rate)
+      const value = dragEdge(held.rect, held.span, held.x0, to, held.at, held.until, held.kind, rate)
       onChange(held.index, held.kind === 'start' ? 'at' : 'until', String(value))
     }
     const off = () => end()

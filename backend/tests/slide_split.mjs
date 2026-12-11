@@ -28,7 +28,7 @@ for (const c of JSON.parse(readFileSync(0, 'utf8')).cases) {
   const spec = core.normalizeCollage(c.spec) ?? { photos: [] }
   const photos = spec.photos ?? []
   // a switched-off photo has no window to clip, and the planner is told so with null
-  const windows = photos.map((_p, i) => core.photoHidden(spec, i) ? null : core.photoWindow(spec, i))
+  const windows = photos.map((_p, i) => core.photoHidden(spec, i) ? null : core.photoEdges(spec, i))
   const total = c.total ?? core.lastPhotoGone(spec)
   const plan = split.planSplit(windows, total, c.at, c.min ?? 0.2)
   const halves = split.applySplitPlan(photos, plan)

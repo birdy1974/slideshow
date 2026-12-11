@@ -19,10 +19,10 @@
 // reads as a mistake.
 //
 // This module is deliberately pure: no imports, no DOM, no spec normalising. The window numbers
-// come from `photoWindow()` in each engine, and the Python test re-normalises what the split
+// come from `photoEdges()` in each engine, and the Python test re-normalises what the split
 // wrote — which is the only way to prove both engines still agree after the cut.
 
-/** A photo's four boundaries on the slide's own clock, as `photoWindow` reports them. */
+/** A photo's four boundaries on the slide's own clock, as `photoEdges` reports them. */
 export interface PhotoWindow { start: number; land: number; leave: number; gone: number }
 /** `null` for a photo that is switched off: it is not on screen to be cut. */
 export type Windows = (PhotoWindow | null)[]

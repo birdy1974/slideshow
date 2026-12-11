@@ -2568,11 +2568,52 @@ export function windowEnd (spec: CollageSpec, i: number, leadIn = 0): number {
 
 /** The four boundaries of photo i's window on the slide's own clock, which is what a
  *  timing bar draws. `baseDuration`/`exitTotal` never see these as a group, so a bar
- *  built from those two disagrees with a bar built from this. Mirrors `photo_window()`. */
-export function photoWindow (spec: CollageSpec, i: number, leadIn = 0): { start: number, land: number, leave: number, gone: number } {
+ *  built from those two disagrees with a bar built from this. Mirrors `photo_window()`.
+ *
+ *  `photoEdges` and not `photoWindow`, because `photoWindow` is the narrower question the timing lane
+ *  asks — the two boundaries a write has to freeze — and that name is #97's, shared by both engines. */
+export function photoEdges (spec: CollageSpec, i: number, leadIn = 0): { start: number, land: number, leave: number, gone: number } {
   const start = photoStart(spec, i, leadIn)
   const ent = entranceLength(spec, i)
   return { start, land: start + ent, leave: exitStart(spec, i, leadIn), gone: windowEnd(spec, i, leadIn) }
+}
+
+/** The photo's visible window as the render clips it — the pair the timing lane draws, and the
+ *  pair a lane write has to freeze. `to` is `windowEnd`, so a photo that was never told to leave
+ *  ends at the end of the slide: the hold is time the last photo is *still on screen*, not a
+ *  background pause after it. The floor is the lane's own `MIN_WINDOW`, which this module keeps as
+ *  `MIN_ENTRANCE_WINDOW` because it imports nothing (see that constant). Replaces the copy the
+ *  lane used to keep, so the bar and the writer cannot disagree about what is on screen. */
+export function photoWindow (spec: CollageSpec, i: number, leadIn = 0): { from: number, to: number } {
+  const from = photoStart(spec, i, leadIn)
+  const to = windowEnd(spec, i, leadIn)
+  return { from, to: Math.max(to, from + MIN_ENTRANCE_WINDOW) }
+}
+
+/** Write one photo's lane edge without moving anybody else's.
+ *
+ *  The schedule is shared: `exitStart` of a photo with nothing authored reads `baseDuration`, which
+ *  is the whole pile's last landing plus the hold. So writing one row's `until` re-answers every
+ *  other row — a drag meant to shorten one photo slid its neighbours along with it. Freezing the
+ *  windows that are actually on screen, in the same write, is what makes the lane mean "this photo
+ *  only". A group drag arrives as one write per row, which is exactly why the write must not be
+ *  expanded over the selection. Nothing to mirror in `backend/app/collage.py`: the render only reads
+ *  what is stored, so this is a writer's decision and not a second copy of a rule. */
+export function writePhotoWindow (spec: CollageSpec, index: number, lane: 'at' | 'until', value: string): CollagePhoto[] {
+  return (spec.photos ?? []).map((p, i) => {
+    const next = { ...p }
+    if (value !== '') {
+      const w = photoWindow(spec, i)
+      if (next.at === undefined) next.at = w.from
+      if (next.until === undefined) next.until = w.to
+    }
+    if (i === index) {
+      const v = value === '' ? NaN : Number(value)
+      if (Number.isFinite(v) && v >= 0) next[lane] = Math.round(Math.min(600, v) * 1000) / 1000
+      else delete next[lane]
+    }
+    return next
+  })
 }
 
 /** The instant the frame is empty of photos. Mirrors `last_photo_gone()`. */

@@ -38,7 +38,7 @@ for (const c of input.cases) {
     exitStarts: spec.photos.map((_, i) => core.exitStart(spec, i, 0.5)),
     // all four boundaries on the slide's own clock, and the length of the slide: the
     // numbers the timing bar draws, so both gates have to agree on them
-    windows: spec.photos.map((_, i) => core.photoWindow(spec, i, 0.5)),
+    windows: spec.photos.map((_, i) => core.photoEdges(spec, i, 0.5)),
     entranceLengths: spec.photos.map((_, i) => core.entranceLength(spec, i)),
     entranceFades: spec.photos.map((_, i) => core.entranceFade(spec, i)),
     gone: core.lastPhotoGone(spec, 0.5),

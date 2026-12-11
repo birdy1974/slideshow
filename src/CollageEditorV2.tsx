@@ -28,7 +28,7 @@ import {
   baseDuration, collageDuration, collageShuffle, defaultDelay, entranceLength, exitChoice,
   exitFlyLength, exitSpeed, hash01, photoAnim, photoDelay, photoFrame, photoHidden,
   cleanCaption, photoCaption, photoLand, photoLeave, photoLocked, photoMirror, photoOpacity, photoSwitchState, photoTilt,
-  photoUntil, photoWindow, photoCurve, moveSpan, entranceClock,
+  photoUntil, photoEdges, photoCurve, moveSpan, entranceClock,
   photoZoomTo, photoFocus, hasFocus, photoEnd, END_RANGE, END_ZOOM_MIN, END_ZOOM_MAX, END_ROT_MAX,
   ZOOM_RANGE_MIN, ZOOM_RANGE_MAX,
   COLLAGE_CURVES, COLLAGE_CURVE_LABELS, MOVE_DELAY_MAX, type CollageCurve,
@@ -231,7 +231,7 @@ export function CollageEditorV2({
               {shown.map(i => {
                 const photo = photos[i]
                 if (!photo) return null
-                const win = photoWindow(spec, i)
+                const win = photoEdges(spec, i)
                 return (
                   <div key={photo.path}
                        className={`cv2-chip${selected.includes(i) ? ' on' : ''}${photoHidden(spec, i) ? ' off' : ''}${photoLocked(spec, i) ? ' locked' : ''}${drag?.over === i && drag.from !== i ? ' drop' : ''}`}
