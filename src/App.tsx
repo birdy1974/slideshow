@@ -16,8 +16,9 @@ import type { EtaSample, JobKind, RenderRate } from './renderEstimate'
 import type { MediaItem } from './mediaItem'
 import { animHasDirection, animLabelOf, animSpeed, ANIM_FAMILIES, COLLAGE_GEOM_CHOICES,
   COLLAGE_LOOK_ENTRANCE_CHOICES, collageAnimRows, collageShuffle, COLLAGE_EXIT_ROWS, animHintOf, exitChoice, entranceLength, COLLAGE_REVEAL_CHOICES, COLLAGE_REVEAL_GEOM, isCollageReveal, revealMaskStyle, MAX_COLLAGE_PHOTOS, MOTION_AMOUNT_MAX, MOTION_AMOUNT_MIN, MOTION_DURATION_MAX, MOTION_DURATION_MIN, MOVE_RANGE, TURN_RANGE, COLLAGE_LOOK_ANIMS, COLLAGE_TARGET_MOTIONS, COLLAGE_TEMPLATES, bgBlurCssPx, bgFitStyle, cameraState, collageDuration, collageTemplate, defaultDelay, arrangementSlots, exitSpeed, exitTotal, frameBorderFrac, frameClipPath, freeDragCenter, freeFromDisplayed, matFilterCss, matHeight, normalizeCollage, photoDelay, photoFrame, photoShape, photoSize, photoStart, photoState, photoAnim, photoAspect, photoLookAnim, photoLookState, photoMatHeight, photoMotion, photoMove, photoTilt, photoTurnTo, pinAnchor, placements, pointerAngle, rotateDragTilt, rotateKnobLift, scaleAllPhotoSizes, selectionAfterMove, selectionAfterRemove, setPhotoRot, setPhotoSize, slideLocalBeats, type CollageAnim, type CollageAnimFamily, type CollageAnimation,
-  type CollageBgFit, type CollageExit, type CollageFrameShape, type CollageLookAnim, type CollageMotion, type CollagePhoto, type CollageShape, type CollageSpec, type CollageStickers } from './collageCore'
+  COLLAGE_BG_FITS, type CollageBgFit, type CollageExit, type CollageFrameShape, type CollageLookAnim, type CollageMotion, type CollagePhoto, type CollageShape, type CollageSpec, type CollageStickers } from './collageCore'
 import { MovieEditor, movieIsTrimmed, movieKeptLabel } from './MovieEditor'
+import { CollageEditorV2 } from './CollageEditorV2'
 import { MovieBlurBackdrop, movieBackgroundOf, movieFrameStyle } from './movieFrame'
 import { FILMSTRIP_CELLS, captureFilmstrip, movieFilmstripUrl, moviePreviewUrl, serverMovieDuration } from './filmstrip'
 import { PictureLookDefs, PictureLookEditor } from './PictureLookEditor'
@@ -1525,6 +1526,17 @@ function App() {
   // Photo picker opened from the collage editor: chosen files are appended to
   // the edited collage instead of the storyline.
   const [collagePickerFor, setCollagePickerFor] = useState<number | null>(null)
+  // Two collage interfaces, one slide. `CollageEditorV2` keeps the preview, the photos and
+  // one timing bar per photo in a single column and puts the picked photo's own settings
+  // beside them; `CollageEditor` is the long-form popup the app has always shipped. Both
+  // edit the same spec with the same write protocol, so switching loses nothing — a slide
+  // saved by one opens in the other. Off by default until it has earned its place.
+  const [collageEditorV2, setCollageEditorV2] = useState(() => {
+    try { return window.localStorage.getItem('slideshow.collageEditorV2') === '1' } catch { return false }
+  })
+  useEffect(() => {
+    try { window.localStorage.setItem('slideshow.collageEditorV2', collageEditorV2 ? '1' : '0') } catch { /* private mode */ }
+  }, [collageEditorV2])
   // Background-picture picker opened from the collage editor: the chosen
   // image becomes the slide's background instead of joining the photo set.
   const [bgPickerFor, setBgPickerFor] = useState<number | null>(null)
@@ -2896,7 +2908,18 @@ function App() {
       item={target} src={itemThumbUrl(target) || ''} defaults={{ fontFamily, fontSize: Number(fontSize) || 48, fontColor, bold: textBold, italic: textItalic, outline: textOutline }}
       onChange={change => patch(target.id, change)} onClose={() => setKaraokeItemId(null)}/> : null })()}
     {editingTextFrame !== null && media.find(x=>x.id===editingTextFrame) && <TextEditor mode="frame" item={media.find(x=>x.id===editingTextFrame)!} isNew={editingTextFrame===pendingTextFrame} stacked={storyPreviewId !== null} livePatch={change=>patch(editingTextFrame,change)} onSave={()=>closeTextFrameEditor(true)} onClose={()=>closeTextFrameEditor(false)} onOpenGallery={()=>setShowTransitionGallery(true)} onPickBackground={()=>setTextBgPickerFor(editingTextFrame)} timeline={timelinePicturesForBrowser} onOpenKaraoke={() => setKaraokeItemId(editingTextFrame)}/>}
-    {editingCollageFrame !== null && media.find(x=>x.id===editingCollageFrame) && <CollageEditor item={media.find(x=>x.id===editingCollageFrame)!} isNew={editingCollageFrame===pendingCollageFrame} stacked={storyPreviewId !== null} livePatch={change=>patchCollageItem(editingCollageFrame,change)} onSave={()=>closeCollageEditor(true)} onClose={()=>closeCollageEditor(false)} onPickPhotos={()=>setCollagePickerFor(editingCollageFrame)} onPickBackground={()=>setBgPickerFor(editingCollageFrame)} timeline={timelinePicturesForBrowser} onReplacePhoto={index => setReplacePickerFor({ id: editingCollageFrame, index })} onEditPhoto={index => setCollageLook({ id: editingCollageFrame, index, tab: 'filters' })} onEditBackground={() => setCollageLook({ id: editingCollageFrame, index: 'bg', tab: 'filters' })} onOpenCaption={() => {
+    {editingCollageFrame !== null && collageEditorV2 && media.find(x=>x.id===editingCollageFrame) && <CollageEditorV2 item={media.find(x=>x.id===editingCollageFrame)!} isNew={editingCollageFrame===pendingCollageFrame} stacked={storyPreviewId !== null} livePatch={change=>patchCollageItem(editingCollageFrame,change)} onSave={()=>closeCollageEditor(true)} onClose={()=>closeCollageEditor(false)} onPickPhotos={()=>setCollagePickerFor(editingCollageFrame)} onPickBackground={()=>setBgPickerFor(editingCollageFrame)} timeline={timelinePicturesForBrowser} photoUrl={collagePhotoUrl} fps={Number(frameRate) || 30} onSwitchEditor={() => setCollageEditorV2(false)} onReplacePhoto={index => setReplacePickerFor({ id: editingCollageFrame, index })} onEditPhoto={index => setCollageLook({ id: editingCollageFrame, index, tab: 'filters' })} onEditBackground={() => setCollageLook({ id: editingCollageFrame, index: 'bg', tab: 'filters' })} onOpenCaption={() => {
+      // Same handover as the old popup: the caption editor takes the slide, and a
+      // brand-new collage must survive it, so the pending flag is cleared rather than
+      // routed through cancel.
+      if (editingCollageFrame !== null && editingCollageFrame === pendingCollageFrame) {
+        setPendingCollageFrame(null)
+        if (collageRollback.current?.id === editingCollageFrame) collageRollback.current = null
+      }
+      setEditingCollageFrame(null)
+      setEditingTextFrame(editingCollageFrame)
+    }}/>}
+    {editingCollageFrame !== null && !collageEditorV2 && media.find(x=>x.id===editingCollageFrame) && <CollageEditor onSwitchEditor={() => setCollageEditorV2(true)} item={media.find(x=>x.id===editingCollageFrame)!} isNew={editingCollageFrame===pendingCollageFrame} stacked={storyPreviewId !== null} livePatch={change=>patchCollageItem(editingCollageFrame,change)} onSave={()=>closeCollageEditor(true)} onClose={()=>closeCollageEditor(false)} onPickPhotos={()=>setCollagePickerFor(editingCollageFrame)} onPickBackground={()=>setBgPickerFor(editingCollageFrame)} timeline={timelinePicturesForBrowser} onReplacePhoto={index => setReplacePickerFor({ id: editingCollageFrame, index })} onEditPhoto={index => setCollageLook({ id: editingCollageFrame, index, tab: 'filters' })} onEditBackground={() => setCollageLook({ id: editingCollageFrame, index: 'bg', tab: 'filters' })} onOpenCaption={() => {
       // Switching to the caption editor is not a cancel: a brand-new collage
       // must survive the handover (closeCollageEditor(false) deletes pending
       // ones), so clear the pending flag instead of routing through cancel.
@@ -4015,7 +4038,7 @@ function CollagePhotos({ item, clock, onMovePhoto, onRotatePhoto, onMoveTarget, 
  *  the new result shows in place — paused exactly where you were, playing on
  *  from there. The transport controls and the timeline bar below the editor
  *  preview are how you go back to the first photo on purpose. */
-function CollageSlideStage({ item, defaults, playing = true, showPlaybackControls = false, onMovePhoto, onRotatePhoto, onMoveTarget, onTurnTarget, showMotionTarget, selectedIndex, selectedIndices, onSelectPhoto }: { item: MediaItem; defaults?: Partial<CaptionDefaults> | null; playing?: boolean; showPlaybackControls?: boolean; onMovePhoto?: (index: number, cx: number, cy: number) => void; onRotatePhoto?: (index: number, degrees: number) => void; onMoveTarget?: (index: number, x: number, y: number) => void; onTurnTarget?: (index: number, degrees: number) => void; showMotionTarget?: boolean; selectedIndex?: number | null; selectedIndices?: number[]; onSelectPhoto?: (index: number, additive: boolean) => void }) {
+export function CollageSlideStage({ item, defaults, playing = true, showPlaybackControls = false, onMovePhoto, onRotatePhoto, onMoveTarget, onTurnTarget, showMotionTarget, selectedIndex, selectedIndices, onSelectPhoto }: { item: MediaItem; defaults?: Partial<CaptionDefaults> | null; playing?: boolean; showPlaybackControls?: boolean; onMovePhoto?: (index: number, cx: number, cy: number) => void; onRotatePhoto?: (index: number, degrees: number) => void; onMoveTarget?: (index: number, x: number, y: number) => void; onTurnTarget?: (index: number, degrees: number) => void; showMotionTarget?: boolean; selectedIndex?: number | null; selectedIndices?: number[]; onSelectPhoto?: (index: number, additive: boolean) => void }) {
   const [editorPlaying, setEditorPlaying] = useState(true)
   const [editorRate, setEditorRate] = useState(1)
   const clock = useMotionClock(
@@ -4671,14 +4694,6 @@ const COLLAGE_SHAPES: { id: CollageSpec['shape']; label: string; hint: string }[
   { id: '3:4', label: '3:4', hint: 'Portrait photos (crop to 3:4)' },
   { id: '9:16', label: '9:16', hint: 'Tall / phone portrait (crop to 9:16)' },
 ]
-const COLLAGE_BG_FITS: { id: CollageBgFit; label: string; hint: string }[] = [
-  { id: 'fill', label: 'Fill', hint: 'Cover the frame, cropping overflow' },
-  { id: 'fit', label: 'Fit', hint: 'Whole picture visible, letterboxed' },
-  { id: 'stretch', label: 'Stretch', hint: 'Stretch to the frame, ignoring aspect' },
-  { id: 'tile', label: 'Tile', hint: 'Repeat the picture across the frame' },
-  { id: 'center', label: 'Center', hint: 'Original size, centred' },
-  { id: 'span', label: 'Span', hint: 'Scale to the frame width, crop top and bottom if needed' },
-]
 
 const COLLAGE_EDITOR_SECTIONS = [
   'arrangement', 'photo-animation', 'photo-exit', 'photo-size-timing', 'beat-sync', 'photo-shape',
@@ -4694,7 +4709,7 @@ function CollageGroupHead({ id, open, onToggle, note, children }: { id: string; 
   </div>
 }
 
-function CollageEditor({ item, isNew = false, stacked = false, livePatch, onSave, onClose, onPickPhotos, onPickBackground, onOpenCaption, onReplacePhoto, onEditPhoto, onEditBackground, audioTracks = [], holdStart = 0, audioLoop = true, timeline = [] }: {
+function CollageEditor({ item, isNew = false, stacked = false, livePatch, onSave, onClose, onPickPhotos, onPickBackground, onOpenCaption, onReplacePhoto, onEditPhoto, onEditBackground, audioTracks = [], holdStart = 0, audioLoop = true, timeline = [], onSwitchEditor }: {
   item: MediaItem
   isNew?: boolean
   stacked?: boolean
@@ -4712,6 +4727,8 @@ function CollageEditor({ item, isNew = false, stacked = false, livePatch, onSave
   audioTracks?: AudioTrack[]
   holdStart?: number
   audioLoop?: boolean
+  /** Offer the other collage interface. Absent = no way across. */
+  onSwitchEditor?: () => void
 }) {
   // The spec this popup edits. Usually the item's own; but while a burst of writes is
   // in flight — a group edit walks the selection photo by photo, a lane drag writes the
@@ -5157,7 +5174,7 @@ function CollageEditor({ item, isNew = false, stacked = false, livePatch, onSave
   // caption editor opened from here always land above this backdrop.
   const layer = useLayer()
   return <div className={`modal-backdrop dark-backdrop${stacked ? ' stacked' : ''}`} style={{ zIndex: layer }} onMouseDown={onClose}><div className={`frame-editor collage-editor${uiLayout === 'below' ? ' layout-below' : ''}`} onMouseDown={e => e.stopPropagation()}>
-    <div className="preview-top"><div><strong>{isNew ? 'New photo collage' : 'Photo collage'}</strong><span>PICK UP TO {MAX_COLLAGE_PHOTOS} PHOTOS · THE PREVIEW IS THE RENDER ENGINE</span></div><div className="frame-head-actions"><div className="frame-layout-toggle" role="group" aria-label="Editor layout"><button type="button" className={uiLayout === 'sidebar' ? 'active' : ''} title="Settings next to the example" onClick={() => setUiLayout('sidebar')}><PanelRight size={14}/><span>Next to</span></button><button type="button" className={uiLayout === 'below' ? 'active' : ''} title="Settings below the example" onClick={() => setUiLayout('below')}><PanelBottom size={14}/><span>Below</span></button></div><button onClick={onClose} title={isNew ? 'Discard this collage' : 'Discard changes and close'}><X size={20}/></button></div></div>
+    <div className="preview-top"><div><strong>{isNew ? 'New photo collage' : 'Photo collage'}</strong><span>PICK UP TO {MAX_COLLAGE_PHOTOS} PHOTOS · THE PREVIEW IS THE RENDER ENGINE</span></div><div className="frame-head-actions">{onSwitchEditor && <button type="button" className="btn ghost small" title="Open this collage in the second interface — the preview, the photos and their timing bars in one column" onClick={onSwitchEditor}>New editor</button>}<div className="frame-layout-toggle" role="group" aria-label="Editor layout"><button type="button" className={uiLayout === 'sidebar' ? 'active' : ''} title="Settings next to the example" onClick={() => setUiLayout('sidebar')}><PanelRight size={14}/><span>Next to</span></button><button type="button" className={uiLayout === 'below' ? 'active' : ''} title="Settings below the example" onClick={() => setUiLayout('below')}><PanelBottom size={14}/><span>Below</span></button></div><button onClick={onClose} title={isNew ? 'Discard this collage' : 'Discard changes and close'}><X size={20}/></button></div></div>
     <div className="frame-editor-body">
       <div className="frame-left">
         <div className={`frame-canvas${dragChip !== null ? ' drop-armed' : ''}${dropAt ? ' drop-over' : ''}`} style={{ background: item.frameBackground }}

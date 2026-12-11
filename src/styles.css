@@ -2259,3 +2259,62 @@ html.modal-open,html.modal-open body{overflow:hidden}
 
 /* Render jobs have both an action and a log link, including while running. */
 @media (min-width:761px){.queue-card{grid-template-columns:100px minmax(0,1fr) auto auto auto}}
+
+/* ============================================================
+   The second collage interface (CollageEditorV2)
+   Preview on top, the photos in a row under it, one timing bar per photo in the
+   same order, and the picked photo's own settings beside them. Reuses the app's
+   tokens so both editors read as one product.
+   ============================================================ */
+.collage-v2{width:min(1280px,96vw);max-height:94vh;display:flex;flex-direction:column}
+.cv2-cols{display:grid;grid-template-columns:minmax(0,1fr) 356px;gap:14px;padding:14px;overflow:auto;background:#f6f6f2}
+.cv2-stage{display:flex;flex-direction:column;gap:10px;min-width:0}
+.cv2-stage .collage-stage,.cv2-stage .frame-stage{border-radius:11px;overflow:hidden;box-shadow:0 8px 26px #1a1c1722}
+.cv2-strip{display:flex;gap:6px;overflow-x:auto;padding:2px 0 6px}
+.cv2-chip{position:relative;flex:0 0 auto;width:70px;padding:4px 4px 3px;border:1px solid var(--line);border-radius:9px;background:#fff;text-align:center;cursor:grab;transition:border-color .12s,box-shadow .12s}
+.cv2-chip:hover{border-color:#b9bfb0}
+.cv2-chip img{display:block;width:100%;height:48px;object-fit:cover;border-radius:5px;background:#e9eae4}
+.cv2-chip b{position:absolute;left:7px;top:6px;font:800 8px Manrope;color:#fff;background:#22251fb3;border-radius:4px;padding:1px 4px}
+.cv2-chip em{display:block;font:700 8px Manrope;font-style:normal;color:var(--muted);margin-top:3px;white-space:nowrap}
+.cv2-chip.on{border-color:#84a950;box-shadow:0 0 0 2px #cae6a3}
+.cv2-chip.off img{opacity:.32;filter:grayscale(1)}
+.cv2-chip.off em{color:#b3b6ae;text-decoration:line-through}
+.cv2-chip.locked b:after{content:" 🔒"}
+.cv2-chip.drop{border-color:var(--green);border-style:dashed}
+.cv2-chip.add{width:64px;min-height:70px;display:grid;place-items:center;border-style:dashed;color:var(--green);font:700 10px Manrope;background:#f7f9f3}
+.cv2-panel{display:flex;flex-direction:column;gap:8px;align-self:start;position:sticky;top:0}
+.cv2-empty{font-size:11px;color:var(--muted);background:#fff;border:1px dashed var(--line);border-radius:10px;padding:14px;line-height:1.5}
+.cv2-group{border:1px solid var(--line);border-radius:11px;background:#fff;overflow:hidden}
+.cv2-head{width:100%;border:0;background:#f4f5f0;display:flex;align-items:center;gap:8px;padding:9px 11px;font:700 11px Manrope;color:#3a3e36}
+.cv2-head small{font:600 9px Manrope;color:var(--muted);margin-left:auto}
+.cv2-head svg{color:#8d9188}
+.cv2-body{padding:11px;display:flex;flex-direction:column;gap:11px;border-top:1px solid #ebece6}
+.cv2-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px 10px}
+.cv2-grid label,.cv2-extras label,.cv2-inline,.cv2-row label{display:flex;align-items:center;gap:6px;font:700 9px Manrope;color:#6b6f66;letter-spacing:.3px}
+.cv2-grid input[type=range],.cv2-extras input[type=range]{flex:1;min-width:60px}
+.cv2-grid b,.cv2-extras b,.cv2-row b{font:700 9px Manrope;color:#3f4439;min-width:34px;text-align:right}
+.cv2-grid input[type=number],.cv2-row input[type=number],.cv2-inline input[type=number]{width:56px;height:26px;border:1px solid var(--line);border-radius:6px;padding:0 5px;font-size:11px;background:#fdfdfb}
+.cv2-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;border-top:1px dashed #e7e8e2;padding-top:9px}
+.cv2-lab{font:800 8px Manrope;letter-spacing:1px;color:#8b8e86;flex:0 0 auto}
+.cv2-row select,.cv2-inline select{height:26px;border:1px solid var(--line);border-radius:6px;background:#fff;font-size:11px;color:#3c4137;flex:1;min-width:96px}
+.cv2-row small,.cv2-note{font-size:9px;color:var(--muted)}
+.cv2-note{flex:1 0 100%;line-height:1.45}
+.cv2-extras{display:flex;align-items:center;gap:7px;flex-wrap:wrap;border-top:1px dashed #e7e8e2;padding-top:9px}
+.cv2-tog{height:26px;border:1px solid var(--line);border-radius:6px;background:#f7f8f4;color:#5f6359;font:700 9px Manrope;padding:0 8px;display:inline-flex;align-items:center;gap:4px}
+.cv2-tog:hover{border-color:#b9bfb0}
+.cv2-tog.on{background:var(--lime);border-color:#b8df59;color:#263216}
+.cv2-actions{display:flex;gap:6px;flex-wrap:wrap}
+.cv2-actions .btn{height:27px;padding:0 9px;font-size:10px}
+.cv2-actions .danger{color:#9b2c22;border-color:#e6c4c0}
+.cv2-cards{display:flex;flex-wrap:wrap;gap:6px}
+.cv2-cards button{height:27px;min-width:58px;border:1px solid var(--line);border-radius:7px;background:#fff;color:#5b5f56;font:700 10px Manrope;padding:0 9px;display:inline-flex;align-items:center;gap:4px}
+.cv2-cards button:hover:not(:disabled){border-color:#b9bfb0}
+.cv2-cards button.on{background:#e6efd9;border-color:#b8cf94;color:#526b31}
+.cv2-cards button:disabled{opacity:.45;cursor:not-allowed}
+.cv2-bg{display:flex;flex-direction:column;gap:9px}
+.cv2-bg img{width:100%;max-height:120px;object-fit:cover;border-radius:8px;border:1px solid var(--line)}
+.cv2-inline{gap:8px}
+.cv2-thumbs{display:grid;grid-template-columns:repeat(8,1fr);gap:4px}
+.cv2-thumbs img{width:100%;height:34px;object-fit:cover;border-radius:4px;border:1px solid var(--line);cursor:pointer}
+.cv2-thumbs img:hover{border-color:var(--green)}
+@media (max-width:1100px){.cv2-cols{grid-template-columns:minmax(0,1fr)}.cv2-panel{position:static}}

@@ -709,6 +709,18 @@ export type CollageMotion = 'none' | 'drift' | 'float' | 'orbit' | 'shake' | 'sw
 export type CollageLookAnim = 'none' | 'toBw' | 'toColor' | 'flicker' | 'invert' | 'hueFlip'
 export type CollageCamera = 'none' | 'pan' | 'zoom' | 'telescope' | 'droste'
 export type CollageShape = '4:3' | 'square' | '3:4' | '16:9' | '9:16' | '3:2' | '2:3' | 'native'
+/** The background sizing choices, as a table so both collage interfaces offer exactly
+ *  the same fits. Lives here rather than in the app root so the second editor can use it
+ *  without importing the app. */
+export const COLLAGE_BG_FITS: { id: CollageBgFit; label: string; hint: string }[] = [
+  { id: 'fill', label: 'Fill', hint: 'Cover the frame, cropping overflow' },
+  { id: 'fit', label: 'Fit', hint: 'Whole picture visible, letterboxed' },
+  { id: 'stretch', label: 'Stretch', hint: 'Stretch to the frame, ignoring aspect' },
+  { id: 'tile', label: 'Tile', hint: 'Repeat the picture across the frame' },
+  { id: 'center', label: 'Center', hint: 'Original size, centred' },
+  { id: 'span', label: 'Span', hint: 'Scale to the frame width, crop top and bottom if needed' },
+]
+
 export type CollageBgFit = 'fill' | 'fit' | 'stretch' | 'tile' | 'center' | 'span'
 export type CollageFrameShape = 'polaroid' | 'none' | 'rect' | 'rounded' | 'circle' | 'oval' | 'heart' | 'star' | 'diamond' | 'hexagon' | 'triangle' | 'octagon' | 'cloud' | 'arch' | 'ticket'
 export type CollageStickers = 'none' | 'tape' | 'pin' | 'mix'
