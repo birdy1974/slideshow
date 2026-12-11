@@ -1358,15 +1358,37 @@ def anim_speed(spec: dict[str, Any], i: int | None = None) -> float:
 
 
 def entrance_length(spec: dict[str, Any], i: int) -> float:
-    """Seconds photo i's entrance takes at its speed. Every length read in the
-    engine goes through here, so a speed that scaled the sweep but not the alpha
-    ramp, the pendulum or the size ladder cannot happen."""
+    """Seconds photo i's entrance takes. Every length read in the engine goes through
+    here, so a speed that scaled the sweep but not the alpha ramp, the pendulum or the
+    size ladder cannot happen.
+
+    An authored `land` wins over the speed: the lane's inner-left edge says when this
+    photo is finished arriving, and the animation fills that span. The floor is the
+    lane's own `MIN_WINDOW`, so a window the person dragged shut still gives the curves
+    something to run instead of asking them to arrive before they start.
+    """
+    start = photo_start(spec, i, 0.0)
+    land = photo_land(spec, i)
+    if land is not None and land > start:
+        return max(MIN_ENTRANCE_WINDOW, land - start)
     return ENTRANCE_LENGTH.get(photo_anim(spec, i), 0.0) / anim_speed(spec, i)
 
 
 def entrance_fade(spec: dict[str, Any], i: int) -> float:
-    """…and the same for the alpha ramp."""
-    return ENTRANCE_FADE.get(photo_anim(spec, i), 0.0) / anim_speed(spec, i)
+    """…and the same for the alpha ramp.
+
+    Stretched with the window when an authored `land` outranks the speed, so the picture
+    is fully opaque at the instant the bar says it has finished arriving, rather than a
+    third of the way into a drag that takes twice as long. Untouched when there is no
+    `land`, because then the window and the animation's own length are the same number.
+    """
+    spd = anim_speed(spec, i)
+    own = ENTRANCE_LENGTH.get(photo_anim(spec, i), 0.0) / spd
+    base = ENTRANCE_FADE.get(photo_anim(spec, i), 0.0) / spd
+    if own <= 0.0 or base <= 0.0:
+        return base
+    window = entrance_length(spec, i)
+    return min(window, base * (window / own))
 
 
 LAYOUTS = ("stack", "grid", "scatter", "filmstrip", "fan", "masonry", "free", "template",
@@ -1497,6 +1519,11 @@ def choreography_spin(anim: str, ex_mode: str, sway: bool, motion: str = "none",
     return reach + (MOTION_SPIN.get(motion, 0.0) * amount if spin is None else spin)
 
 
+#: The shortest entrance the engine will run. The timing lane's own `MIN_WINDOW`
+#: (src/CollageLaneMath.ts) — below one frame of nothing is visible, and a window that
+#: closes before it opens makes the curves run backwards.
+MIN_ENTRANCE_WINDOW = 0.12
+
 EXIT_SPEED_MIN, EXIT_SPEED_MAX = 0.05, 2.0
 
 
@@ -1617,7 +1644,16 @@ def exit_fly_length(spec: dict[str, Any], i: int | None = None) -> float:
     speed; "reverse" keeps its own number, so no existing slide changes."""
     raw = exit_choice(spec) if i is None else exit_choice(spec, i)
     if raw == "none":
+        # With no departure animation the stop is a cut, and an authored `leave` is
+        # where that cut happens: no fly, no fade, the window simply closes.
         return 0.0
+    if i is not None:
+        leave, until = photo_leave(spec, i), photo_until(spec, i)
+        if leave is not None and until is not None and until > leave:
+            # Both edges authored: the span between them IS the fly. Read straight off
+            # the two numbers the lane shows, so dragging the right edge after pinning
+            # the left one changes the length and nothing else.
+            return max(0.0, until - leave)
     base = EXIT_LENGTH.get(raw, ENTRANCE_LENGTH.get(resolve_anim(raw), 0.0))
     return base / exit_speed(spec)
 
@@ -1684,6 +1720,42 @@ def photo_until(spec: dict[str, Any], i: int) -> float | None:
     return value if math.isfinite(value) and value > 0 else None
 
 
+def photo_land(spec: dict[str, Any], i: int) -> float | None:
+    """Photo i's authored *arrival finished* instant, or None (twin of photoLand()).
+
+    `land` is the fourth boundary of a photo's window: the instant its entrance is
+    over and the picture simply sits there. With no `land` the entrance takes what the
+    animation and its speed say it takes, exactly as before; with one, the animation is
+    stretched or squeezed to fill `land − photo_start`, so the number in the lane and the
+    number in the graph are the same event.
+    """
+    photos = spec.get("photos") or []
+    if i < 0 or i >= len(photos):
+        return None
+    value = photos[i].get("land")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    value = float(value)
+    return value if math.isfinite(value) and value > 0 else None
+
+
+def photo_leave(spec: dict[str, Any], i: int) -> float | None:
+    """Photo i's authored *exit starts* instant, or None (twin of photoLeave()).
+
+    The third boundary: where the departure begins. Together with `until` it fixes the
+    fly's length (`until − leave`); alone it moves the whole departure while the fly keeps
+    its animation's own length.
+    """
+    photos = spec.get("photos") or []
+    if i < 0 or i >= len(photos):
+        return None
+    value = photos[i].get("leave")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    value = float(value)
+    return value if math.isfinite(value) and value > 0 else None
+
+
 def exit_start(spec: dict[str, Any], i: int, lead_in: float = 0.0) -> float:
     """When photo i starts leaving — the single place that answer is kept.
 
@@ -1693,9 +1765,14 @@ def exit_start(spec: dict[str, Any], i: int, lead_in: float = 0.0) -> float:
     the number in the graph are the same event seen from the same end; and it can
     never pull a departure in front of the photo's own arrival, which would ask
     the curves to run backwards."""
+    floor = photo_start(spec, i, lead_in) + entrance_length(spec, i)
+    leave = photo_leave(spec, i)
+    if leave is not None:
+        # The departure's own start, authored: it cannot be pulled in front of the
+        # arrival it belongs to, which would ask the curves to run backwards.
+        return max(floor, lead_in + leave)
     until = photo_until(spec, i)
     if until is not None:
-        floor = photo_start(spec, i, lead_in) + entrance_length(spec, i)
         return max(floor, lead_in + until - exit_fly_length(spec, i))
     return lead_in + base_duration(spec) + exit_offset(spec, i)
 
@@ -1774,12 +1851,69 @@ def base_duration(spec: dict[str, Any]) -> float:
     return _round2(base)
 
 
+def window_end(spec: dict[str, Any], i: int, lead_in: float = 0.0) -> float:
+    """When photo i is fully gone. The single answer to "where does this photo end",
+    for the lane's right edge, the render's overlay window and the slide's length."""
+    return exit_start(spec, i, lead_in) + exit_fly_length(spec, i)
+
+
+def photo_window(spec: dict[str, Any], i: int, lead_in: float = 0.0) -> dict[str, float]:
+    """The four boundaries of photo i's window, on the slide's own clock.
+
+    `start` → the entrance begins, `land` → it is finished, `leave` → the departure
+    begins, `gone` → the photo is fully out. `base_duration`/`exit_total` never see
+    these numbers as a group, which is why a bar drawn from them and a bar drawn from
+    those two disagree; a timing editor has to read this function and nothing else.
+    """
+    start = photo_start(spec, i, lead_in)
+    ent = entrance_length(spec, i)
+    return {"start": start, "land": start + ent, "leave": exit_start(spec, i, lead_in),
+            "gone": window_end(spec, i, lead_in)}
+
+
+def last_photo_gone(spec: dict[str, Any], lead_in: float = 0.0) -> float:
+    """The instant the frame is empty of photos: the latest window end there is.
+
+    This is what the slide has to last, and it is not `base_duration + exit_total` once
+    anybody has authored a stop: that sum reserves the stagger schedule's tail even for
+    photos whose departure was pulled in, and the measured result was a slide that kept
+    running over its own background. With no authored times the two are the same number,
+    to the millisecond — which is the regression bar this function has to hold.
+    """
+    photos = spec.get("photos") or []
+    if not photos:
+        return 0.0
+    return max(window_end(spec, i, lead_in) for i in range(len(photos)))
+
+
 def collage_duration(spec: dict[str, Any]) -> float:
-    """The slide duration implied by the photo timings: entrances + hold +
-    the exit fly at the end. This is what the editor writes into the slide."""
+    """The slide duration implied by the photo timings: the moment the last photo is
+    gone, and nothing after it. This is what the editor writes into the slide.
+
+    Equal to `base_duration + exit_total` for every collage that has no authored times:
+    the schedule's tail is by construction the last window to close, and a photo that
+    stays on (exit "none") ends exactly at `base_duration`. Shorter than that reserve the
+    moment an authored stop lands inside it — which is the point: when the last photo is
+    gone there is nothing left on the frame, and a slide that keeps running to honour a
+    reserve nobody is using is the "the collage is only ending after some seconds" report.
+    """
     if not (spec.get("photos") or []):
         return 0.0
-    return _round2(base_duration(spec) + exit_total(spec))
+    return _round2(last_photo_gone(spec))
+
+
+def quantise_seconds(value: float, fps: float) -> float:
+    """The nearest instant the MP4 can actually show.
+
+    A time that falls between two frames is not a choice, it is a surprise: the browser
+    preview changes on the number and FFmpeg changes on the frame, and the two differ by
+    up to 1/fps. Every time the new timing editor writes goes through here, with the
+    project's own output frame rate, so what the lane snaps to is what the file contains.
+    """
+    rate = float(fps) if fps else 25.0
+    if not math.isfinite(rate) or rate <= 0:
+        rate = 25.0
+    return math.floor(max(0.0, value) * rate + 0.5) / rate
 
 
 def bg_fit_filter(fit: str | None, width: int, height: int) -> str:
@@ -2033,8 +2167,10 @@ def photo_state(spec: dict[str, Any], i: int, t: float, lead_in: float = 0.0, as
     push = push_depth(spec, i, t, lead_in)
     anim = photo_anim(spec, i)
     spd = anim_speed(spec, i)
-    ent = ENTRANCE_LENGTH.get(anim, 0.0) / spd
-    fade = ENTRANCE_FADE.get(anim, 0.0) / spd
+    # Both through the helpers, so an authored `land` moves the curves, the alpha ramp and
+    # the filter graph together rather than only the bar that shows them.
+    ent = entrance_length(spec, i)
+    fade = entrance_fade(spec, i)
     # A 'reverse' exit re-runs the entrance backwards over the exit window, so the
     # time the curves below are sampled at is the arrival's, read in reverse.
     # Mirroring the sample rather than writing an exit for each animation is what
@@ -2606,11 +2742,25 @@ def normalize_collage(item: dict[str, Any]) -> dict[str, Any] | None:
         until = _authored_seconds(p.get("until"))
         if until is not None and at is not None and until <= at:
             until = None  # a stop that is not after its start is not a stop
+        # The two inner boundaries, validated against the outer ones they live between:
+        # an arrival that finishes before it starts, or a departure that starts after the
+        # photo is already gone, is not a timing the engine can honour, so it is dropped
+        # and the animation's own length speaks instead.
+        land = _authored_seconds(p.get("land"))
+        if land is not None and at is not None and land <= at:
+            land = None
+        leave = _authored_seconds(p.get("leave"))
+        if leave is not None and until is not None and leave >= until:
+            leave = None
         entry = {"path": path, "name": str(p.get("name") or "")}
         if delay is not None:
             entry["delay"] = delay
         if at is not None:
             entry["at"] = at
+        if land is not None:
+            entry["land"] = land
+        if leave is not None:
+            entry["leave"] = leave
         if until is not None:
             entry["until"] = until
         size = p.get("size")

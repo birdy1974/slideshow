@@ -846,6 +846,17 @@ export interface CollagePhoto extends CollagePhotoLook {
    *  time is exact — it is never snapped to a beat, because a number someone
    *  typed is not a guess that needs rescuing. */
   at?: number
+  /** When this photo's entrance is FINISHED, same clock. Written by the timing bar's
+   *  inner-left edge; missing = the animation and its speed own the length. With one,
+   *  the entrance is stretched or squeezed to fill `land - photoStart` — the four
+   *  boundaries `at → land → leave → until` are the whole story of a photo's window, and
+   *  they are what a bar that means "exactly what the MP4 does" has to draw. */
+  land?: number
+  /** When this photo's departure BEGINS, same clock. Written by the timing bar's
+   *  inner-right edge; missing = the hold's end plus the exit schedule's offset. With one
+   *  and an `until`, the span between them is the fly, so the two edges set the departure
+   *  and its length independently. Mirrors `leave` in backend/app/collage.py. */
+  leave?: number
   /** The instant this photo is fully gone, same clock. Written by the lane's
    *  right edge, so it is the END of the departure, not its start: what the edge
    *  of a block means to the hand dragging it. With no exit chosen it is a cut
@@ -1938,13 +1949,34 @@ export function collageShuffle (spec: CollageSpec, count: number, opts: CollageS
   return { anims: chosen, seed }
 }
 
+/** The shortest entrance either engine will run, and the narrowest window the timing
+ *  bar offers — the same 0.12 the lane calls `MIN_WINDOW`, kept as its own constant here
+ *  because the engine must not depend on the editor's file. `MIN_ENTRANCE_WINDOW` in
+ *  backend/app/collage.py. */
+export const MIN_ENTRANCE_WINDOW = 0.12
+
 export function entranceLength (spec: CollageSpec, i: number): number {
+  // An authored `land` outranks the speed: the bar says when the photo is finished
+  // arriving and the animation fills that span. Floored so a window dragged shut still
+  // gives the curves something to run instead of arriving before they start.
+  const start = photoStart(spec, i, 0)
+  const land = photoLand(spec, i)
+  if (land !== undefined && land > start) return Math.max(MIN_ENTRANCE_WINDOW, land - start)
   return (ENTRANCE_LENGTH[resolveAnim(photoAnim(spec, i))] ?? 0) / animSpeed(spec, i)
 }
 
-/** …and the same for the alpha ramp, so the fade keeps pace with the motion. */
+/** …and the same for the alpha ramp, so the fade keeps pace with the motion.
+ *  Stretched with the window when an authored `land` outranks the speed, so the picture is
+ *  fully opaque at the instant the bar says it has finished arriving. Identical without a
+ *  `land`, because then the window and the animation's own length are the same number.
+ *  Mirrors `entrance_fade()` in backend/app/collage.py. */
 export function entranceFade (spec: CollageSpec, i: number): number {
-  return (ENTRANCE_FADE[resolveAnim(photoAnim(spec, i))] ?? 0) / animSpeed(spec, i)
+  const spd = animSpeed(spec, i)
+  const own = (ENTRANCE_LENGTH[resolveAnim(photoAnim(spec, i))] ?? 0) / spd
+  const base = (ENTRANCE_FADE[resolveAnim(photoAnim(spec, i))] ?? 0) / spd
+  if (!(own > 0) || !(base > 0)) return base
+  const window = entranceLength(spec, i)
+  return Math.min(window, base * (window / own))
 }
 
 // ---------------------------------------------------------------------------
@@ -2044,7 +2076,16 @@ export function exitSpeed (spec: CollageSpec): number {
  *  keeps its own length, so nothing about an existing slide changes. */
 export function exitFlyLength (spec: CollageSpec, i?: number): number {
   const raw = exitChoice(spec, i)
+  // With no departure animation the stop is a cut, and an authored `leave` is where the
+  // cut happens: no fly, no fade, the window simply closes.
   if (raw === 'none') return 0
+  if (i !== undefined) {
+    const leave = photoLeave(spec, i)
+    const until = photoUntil(spec, i)
+    // Both inner and outer edge authored: the span between them IS the fly, read straight
+    // off the two numbers the bar shows.
+    if (leave !== undefined && until !== undefined && until > leave) return Math.max(0, until - leave)
+  }
   const base = (EXIT_LENGTH as Record<string, number>)[raw]
     ?? (ENTRANCE_LENGTH as Record<string, number>)[resolveAnim(raw)] ?? 0
   return base / exitSpeed(spec)
@@ -2138,19 +2179,64 @@ export function photoUntil (spec: CollageSpec, i: number): number | undefined {
   return Number.isFinite(v) && v > 0 ? v : undefined
 }
 
+/** Photo i's authored "entrance finished" instant — mirrors `photo_land()`. */
+export function photoLand (spec: CollageSpec, i: number): number | undefined {
+  const value = spec.photos?.[i]?.land
+  const v = typeof value === 'number' ? value : Number(value)
+  return Number.isFinite(v) && v > 0 ? v : undefined
+}
+
+/** Photo i's authored "departure begins" instant — mirrors `photo_leave()`. */
+export function photoLeave (spec: CollageSpec, i: number): number | undefined {
+  const value = spec.photos?.[i]?.leave
+  const v = typeof value === 'number' ? value : Number(value)
+  return Number.isFinite(v) && v > 0 ? v : undefined
+}
+
 /** When photo i starts leaving — the single place that answer is kept, in both
- *  engines. Normally the end of the hold moved by the photo's own exit offset;
- *  an authored `until` wins, read back over the fly so the number in the lane and
- *  the number in the graph describe the same event from the same end, and never
- *  in front of the photo's own arrival (that would ask the curves to run
- *  backwards). */
+ *  engines. An authored `leave` is the first word; then an authored `until`, read
+ *  back over the fly; otherwise the end of the hold moved by the photo's own exit
+ *  offset. Never in front of the photo's own arrival (that would ask the curves to
+ *  run backwards). */
 export function exitStart (spec: CollageSpec, i: number, leadIn = 0): number {
+  const floor = photoStart(spec, i, leadIn) + entranceLength(spec, i)
+  const leave = photoLeave(spec, i)
+  if (leave !== undefined) return Math.max(floor, leadIn + leave)
   const until = photoUntil(spec, i)
-  if (until !== undefined) {
-    const floor = photoStart(spec, i, leadIn) + entranceLength(spec, i)
-    return Math.max(floor, leadIn + until - exitFlyLength(spec, i))
-  }
+  if (until !== undefined) return Math.max(floor, leadIn + until - exitFlyLength(spec, i))
   return leadIn + baseDuration(spec) + exitOffset(spec, i)
+}
+
+/** When photo i is fully gone — one answer for the bar's right edge, the render's
+ *  overlay window and the slide's own length. Mirrors `window_end()`. */
+export function windowEnd (spec: CollageSpec, i: number, leadIn = 0): number {
+  return exitStart(spec, i, leadIn) + exitFlyLength(spec, i)
+}
+
+/** The four boundaries of photo i's window on the slide's own clock, which is what a
+ *  timing bar draws. `baseDuration`/`exitTotal` never see these as a group, so a bar
+ *  built from those two disagrees with a bar built from this. Mirrors `photo_window()`. */
+export function photoWindow (spec: CollageSpec, i: number, leadIn = 0): { start: number, land: number, leave: number, gone: number } {
+  const start = photoStart(spec, i, leadIn)
+  const ent = entranceLength(spec, i)
+  return { start, land: start + ent, leave: exitStart(spec, i, leadIn), gone: windowEnd(spec, i, leadIn) }
+}
+
+/** The instant the frame is empty of photos. Mirrors `last_photo_gone()`. */
+export function lastPhotoGone (spec: CollageSpec, leadIn = 0): number {
+  const n = spec.photos?.length ?? 0
+  if (!n) return 0
+  let last = 0
+  for (let i = 0; i < n; i++) last = Math.max(last, windowEnd(spec, i, leadIn))
+  return last
+}
+
+/** The nearest instant the MP4 can actually show at `fps`. A time between two frames is
+ *  not a choice but a surprise: the browser changes on the number, FFmpeg on the frame.
+ *  Mirrors `quantise_seconds()`. */
+export function quantiseSeconds (value: number, fps: number): number {
+  const rate = Number.isFinite(fps) && fps > 0 ? fps : 25
+  return Math.floor(Math.max(0, value) * rate + 0.5) / rate
 }
 
 /** Total seconds the exit adds to the slide: when the last photo to leave is
@@ -2200,12 +2286,18 @@ export function baseDuration (spec: CollageSpec): number {
   return round2(base)
 }
 
-/** The slide duration implied by the photo timings: entrances + hold + the
- *  exit fly at the end. This is what the editor writes into the slide. */
+/** The slide duration implied by the photo timings: the moment the last photo is gone,
+ *  and nothing after it. This is what the editor writes into the slide.
+ *
+ *  Equal to `baseDuration + exitTotal` for every collage with no authored times — the
+ *  schedule's tail is by construction the last window to close, and a photo that stays on
+ *  ends exactly at `baseDuration` — and shorter than that reserve the moment an authored
+ *  stop lands inside it. Reserving a tail nobody is using is the "the collage is only
+ *  ending after some seconds" report. */
 export function collageDuration (spec: CollageSpec): number {
   const photos = spec.photos ?? []
   if (!photos.length) return 0
-  return round2(baseDuration(spec) + exitTotal(spec))
+  return round2(lastPhotoGone(spec))
 }
 
 /** Background blur: one CSS blur() radius in px on the 1920-wide stage (the
@@ -2325,8 +2417,10 @@ export function photoState (spec: CollageSpec, i: number, t: number, leadIn = 0,
   const push = pushDepth(spec, i, t, leadIn)
   const anim = resolveAnim(photoAnim(spec, i))
   const spd = animSpeed(spec, i)
-  const ent = (ENTRANCE_LENGTH[anim] ?? 0) / spd
-  const fade = (ENTRANCE_FADE[anim] ?? 0) / spd
+  // Both through the helpers, so an authored `land` moves the curves, the alpha ramp and
+  // the renderer together rather than only the bar that shows them.
+  const ent = entranceLength(spec, i)
+  const fade = entranceFade(spec, i)
   // A 'reverse' exit re-runs this photo's own entrance backwards over its exit
   // window, so leaving is arriving read in reverse — the same curves, the same
   // mask, and nothing to keep in sync for each animation. One number does it: the
@@ -2845,6 +2939,14 @@ export function normalizeCollage (raw: unknown): CollageSpec | undefined {
     // A stop that is not after its start is not a stop, and both are kept to the
     // millisecond so a saved project and the preview never round separately.
     const until = rawUntil !== undefined && !(at !== undefined && rawUntil <= at) ? rawUntil : undefined
+    // The two inner boundaries, validated against the outer ones they live between: an
+    // arrival that finishes before it starts, or a departure that begins after the photo is
+    // already gone, is not a timing either engine can honour, so it is dropped and the
+    // animation's own length speaks instead. Mirrors normalize_collage() in collage.py.
+    const rawLand = num(p.land)
+    const land = rawLand !== undefined && !(at !== undefined && rawLand <= at) ? rawLand : undefined
+    const rawLeave = num(p.leave)
+    const leave = rawLeave !== undefined && !(until !== undefined && rawLeave >= until) ? rawLeave : undefined
     const size = num(p.size)
     const cx = num(p.cx)
     const cy = num(p.cy)
@@ -2857,6 +2959,8 @@ export function normalizeCollage (raw: unknown): CollageSpec | undefined {
       name: typeof p.name === 'string' ? p.name : undefined,
       delay: delay !== undefined ? Math.max(0, Math.min(30, delay)) : undefined,
       at: at !== undefined ? Math.round(Math.max(0, Math.min(600, at)) * 1000) / 1000 : undefined,
+      land: land !== undefined ? Math.round(Math.max(0, Math.min(600, land)) * 1000) / 1000 : undefined,
+      leave: leave !== undefined ? Math.round(Math.max(0, Math.min(600, leave)) * 1000) / 1000 : undefined,
       until: until !== undefined ? Math.round(Math.max(0, Math.min(600, until)) * 1000) / 1000 : undefined,
       size: size !== undefined ? Math.max(0.5, Math.min(3, size)) : undefined,
       cx: cx !== undefined ? Math.max(0, Math.min(100, cx)) : undefined,

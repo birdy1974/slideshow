@@ -55,6 +55,9 @@ from app.collage import (
     photo_delay,
     photo_size,
     photo_start,
+    photo_window,
+    last_photo_gone,
+    quantise_seconds,
     photo_at,
     photo_until,
     exit_start,
@@ -831,6 +834,39 @@ def _cases() -> list[dict]:
                   round(w_tiny - 0.04, 3), w_tiny, round(w_tiny + 0.04, 3)],
         "hashArgs": [17, 4, 61], "matW": 30,
     })
+    # Four boundaries per photo: `at → land → leave → until` as the lane writes them.
+    # A stretched arrival (`land` well past the animation's own length), a squeezed one
+    # (`land` that asks for less than any window can give, so it floors), a departure whose
+    # fly is the span between `leave` and `until`, a cut (`exit none`) that closes on
+    # `leave` alone, and a photo whose `land` sits before its `at` — an order neither
+    # engine can honour, so neither may keep it. Every time brackets an edge computed from
+    # the same helpers, so the samples cannot drift out of the windows they test.
+    four = _spec("grid", "drop", "4:3", 5, 31, delays=[0.4, 0.4, 0.4, 0.4, 0.4], hold=1.5, exit="sweep")
+    four["photos"][1]["at"] = 1.2
+    four["photos"][1]["land"] = 3.1          # arrival stretched to 1.9 s (drop's own: 0.55)
+    four["photos"][1]["leave"] = 4.4
+    four["photos"][1]["until"] = 5.2         # …and the fly is exactly that 0.8 s span
+    four["photos"][2]["at"] = 0.6
+    four["photos"][2]["land"] = 0.62         # a window dragged shut: the floor speaks
+    four["photos"][3]["exit"] = "none"
+    four["photos"][3]["leave"] = 2.0         # a cut: `leave` is where the photo stops
+    four["photos"][3]["until"] = 2.4
+    four["photos"][4]["at"] = 2.5
+    four["photos"][4]["land"] = 1.0          # not after its own start: dropped by both
+    four["photos"][4]["until"] = 3.4
+    four["photos"][4]["leave"] = 4.0         # not before its stop: dropped by both
+    f_spec = normalize_collage({"collage": four})
+    f_edges: list[float] = [0.0]
+    for i in range(5):
+        for key in ("start", "land", "leave", "gone"):
+            f_edges.append(round(photo_window(f_spec, i)[key], 3))
+    cases.append({
+        "id": "lanes-four-boundaries",
+        "spec": four,
+        "aspect": 16 / 9, "leadIn": 0.3,
+        "times": sorted({round(v + d, 3) for v in f_edges for d in (-0.04, 0.0, 0.04)}),
+        "hashArgs": [31, 5, 61], "matW": 30,
+    })
     return cases
 
 
@@ -866,6 +902,17 @@ class CollageTwinTest(unittest.TestCase):
                 assert a["id"] == mid, f"{where} motion: {a} != {(mid, amt)}"
                 assert abs(a["amount"] - amt) < TOL, f"{where} motion amount: {a} != {(mid, amt)}"
             # A motion's own duration and target, and the headroom they imply.
+            # The four boundaries of every photo's window, on the slide's own clock.
+            # A timing bar is only worth building if both engines answer this the same way.
+            assert len(got["window"]) == n_photos, where
+            for i, win in enumerate(got["window"]):
+                py_win = photo_window(spec, i, lead_in)
+                for key in ("start", "land", "leave", "gone"):
+                    assert abs(win[key] - py_win[key]) < TOL, f"{where} photo {i} window {key}: {win} != {py_win}"
+            assert abs(got["gone"] - last_photo_gone(spec, lead_in)) < TOL, f"{where} last photo gone"
+            assert [[round(v, 6) for v in row] for row in got["quantised"]] == [
+                [round(quantise_seconds(v, fps), 6) for fps in (24, 25, 30, 60)] for v in (2.04, 0.333, 5.9)
+            ], f"{where} frame-rate quantisation"
             for i in range(n_photos):
                 assert abs(lanes["motionDuration"][i] - photo_motion_duration(spec, i)) < TOL, (
                     f"{where} photo {i} motion duration")

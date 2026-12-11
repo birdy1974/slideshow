@@ -30,7 +30,9 @@ import sys
 
 sys.path.insert(0, str(REPO / "backend"))
 from app.collage import (EXIT_LENGTH, EXIT_STAGGER, EXIT_SPEED_MAX, EXIT_SPEED_MIN,  # noqa: E402
-                         base_duration, exit_start, normalize_collage, photo_start)
+                         MIN_ENTRANCE_WINDOW, base_duration, collage_duration, entrance_fade,
+                         entrance_length, exit_start, last_photo_gone, normalize_collage,
+                         photo_start, photo_window)
 
 MODES = ("sweep", "deal", "shuffle", "fade")
 
@@ -156,32 +158,59 @@ class CollageNormalizeExitTest(unittest.TestCase):
         self.assertEqual(got[1]["exitModeLast"], "sweep")
         self.assertEqual(got[1]["exitMode"], "sweep")
 
-    def test_the_timing_lanes_two_fields_survive(self) -> None:
-        """The timing lane writes `at` and `until` — seconds the user typed, not a
-        schedule to be nudged. Both gates have to keep them, round them once and the
-        same way, and agree on the windows they add up to, because the popup draws
-        the block from these helpers while the render clips its overlays to them."""
+    def test_the_timing_lanes_four_fields_survive(self) -> None:
+        """The timing bar writes `at`, `land`, `leave` and `until` — seconds the user
+        dragged, not a schedule to be nudged. Both gates have to keep them, round them once
+        and the same way, drop the orders neither engine can honour, and agree on the
+        windows they add up to, because the popup draws its four zones from these helpers
+        while the render clips its overlays to them."""
         photos = [
             {"path": "a.jpg", "at": 1.23456, "until": 2.99999},   # ms-rounded, both sides
             {"path": "b.jpg", "at": 0, "until": 0.0},             # `at: 0` is frame one
             {"path": "c.jpg", "at": 900},                          # clamped, not dropped
             {"path": "d.jpg", "until": "1s"},                      # junk is no time
             {"path": "e.jpg"},                                     # untouched: no fields at all
+            {"path": "f.jpg", "at": 2.0, "land": 1.0, "until": 3.5},   # land before its start
+            {"path": "g.jpg", "until": 3.0, "leave": 4.0},             # leave after the stop
+            {"path": "h.jpg", "at": 0.5, "land": 2.25, "leave": 4.0, "until": 4.75},
+            {"path": "i.jpg", "at": 1.0, "land": 1.02},                # a window dragged shut
+            {"path": "j.jpg", "land": 2.75, "leave": 3.25},            # the schedule owns `at`
         ]
         case = spec("sweep", photos=photos)
         got = self._run([case])[0]
-        self.assertEqual(got["windowAt"], [1.235, 0.0, 600.0, None, None])
-        self.assertEqual(got["windowUntil"], [3.0, None, None, None, None],
+        self.assertEqual(got["windowAt"], [1.235, 0.0, 600.0, None, None, 2.0, None, 0.5, 1.0, None])
+        self.assertEqual(got["windowUntil"], [3.0, None, None, None, None, 3.5, 3.0, 4.75, None, None],
                          "a stop that is not after its start is not a stop")
+        self.assertEqual(got["windowLand"], [None, None, None, None, None, None, None, 2.25, 1.02, 2.75],
+                         "an arrival that finishes before it starts is not a timing")
+        self.assertEqual(got["windowLeave"], [None, None, None, None, None, None, None, 4.0, None, 3.25],
+                         "a departure that begins after the photo is gone is not a timing")
         want = normalize_collage({"collage": case})
         self.assertEqual([p.get("at") for p in want["photos"]], got["windowAt"],
                          "the render's gate has to keep exactly what the editor's kept")
-        self.assertEqual([p.get("until") for p in want["photos"]], got["windowUntil"])
+        for key, field in (("windowLand", "land"), ("windowLeave", "leave"),
+                           ("windowUntil", "until")):
+            self.assertEqual([p.get(field) for p in want["photos"]], got[key], f"{field}: gate drift")
         n = len(photos)
         for i in range(n):
             self.assertAlmostEqual(got["starts"][i], photo_start(want, i, 0.5), places=6)
             self.assertAlmostEqual(got["exitStarts"][i], exit_start(want, i, 0.5), places=6)
+            self.assertAlmostEqual(got["entranceLengths"][i], entrance_length(want, i), places=6,
+                                   msg=f"photo {i}: an authored `land` must set the entrance length")
+            self.assertAlmostEqual(got["entranceFades"][i], entrance_fade(want, i), places=6,
+                                   msg=f"photo {i}: the alpha ramp must follow the stretched window")
+            py_win = photo_window(want, i, 0.5)
+            for key in ("start", "land", "leave", "gone"):
+                self.assertAlmostEqual(got["windows"][i][key], py_win[key], places=6,
+                                       msg=f"photo {i} window {key}")
+        self.assertAlmostEqual(got["gone"], last_photo_gone(want, 0.5), places=6)
         self.assertAlmostEqual(got["base"], base_duration(want), places=5)
+        self.assertAlmostEqual(got["duration"], collage_duration(want), places=5)
+        # A window dragged shut floors at MIN_ENTRANCE_WINDOW rather than vanishing, and
+        # an authored `land` longer than the animation outranks the speed.
+        self.assertAlmostEqual(got["entranceLengths"][8], MIN_ENTRANCE_WINDOW, places=6)
+        self.assertGreater(got["entranceLengths"][7], 1.5)
+        self.assertLess(got["entranceFades"][7], got["entranceLengths"][7])
         # the photo whose authored stop falls inside the pile must not shorten the
         # schedule of the one nobody touched
         self.assertGreater(got["exitStarts"][4], got["exitStarts"][1],

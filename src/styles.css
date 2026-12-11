@@ -1654,6 +1654,55 @@ main{max-width:1680px;margin:auto;padding:34px 36px 70px}.project-heading{displa
 .collage-window-auto{border:1px solid #4a4f45;background:#23261f;color:#c9cdc4;font:800 8px Manrope;border-radius:4px;padding:0 4px;height:14px;cursor:pointer}
 .collage-window-auto:hover{border-color:#78a13e;color:#fff}
 @media (max-width:1240px){.collage-window-ruler,.collage-window-row{grid-template-columns:minmax(0,88px) minmax(0,1fr) 82px}}
+/* The four-boundary bar of the second collage editor: one row per photo, three zones
+   (arriving · sitting · leaving) and four draggable lines. Colours are the popup's own:
+   the entrance is the hatch the lane already used, the visible hold is the block, and the
+   departure takes the amber the timing lane uses for a pinned photo. */
+.collage-bar{display:flex;flex-direction:column;gap:3px;border:1px solid #3d423a;border-radius:6px;background:#1d2019;padding:6px 7px 7px;user-select:none;touch-action:none}
+.collage-bar-ruler,.collage-bar-row{display:grid;grid-template-columns:minmax(0,128px) minmax(0,1fr) 132px;gap:7px;align-items:center}
+.collage-bar-ruler{height:13px}
+.collage-bar-ruler .collage-bar-key,.collage-bar-ruler .collage-bar-values{font:800 7px Manrope;letter-spacing:.6px;color:#7f857a}
+.collage-bar-ruler .collage-bar-values{text-align:right;justify-content:flex-end;gap:0}
+.collage-bar-ruler .collage-bar-values em{margin-left:10px}
+.collage-bar-track{position:relative;min-width:0;height:22px}
+.collage-bar-ruler-track{height:13px;border-bottom:1px solid #31352c}
+.collage-bar-ruler b{position:absolute;top:0;bottom:0;width:1px;background:#3d423a}
+.collage-bar-ruler b s{position:absolute;left:2px;top:0;font:700 7px Manrope;color:#7f857a;text-decoration:none}
+.collage-bar-row{height:22px;border-radius:4px}
+.collage-bar-row:hover{background:#23261f}
+.collage-bar-row.active{background:#272c20}
+.collage-bar-row.lead{outline:1px solid #a3cd63;outline-offset:-1px}
+.collage-bar-row.pinned{box-shadow:inset 2px 0 0 #d9b35d}
+.collage-bar-key{display:flex;align-items:center;gap:5px;min-width:0;font-size:8px;color:#b8bcb2}
+.collage-bar-key input[type=checkbox]{flex:0 0 auto;width:11px;height:11px;margin:0;padding:0;cursor:pointer;accent-color:#a3cd63;background:#23261f}
+.collage-bar-key i{flex:0 0 auto;width:14px;height:14px;border-radius:3px;background:#3a4035;color:#dfe2da;font:800 8px Manrope;display:grid;place-items:center;font-style:normal;cursor:pointer}
+.collage-bar-key i:hover{outline:1px solid #a3cd63;outline-offset:1px}
+.collage-bar-row.pinned .collage-bar-key i{background:#d9b35d;color:#231c07}
+.collage-bar-all em{font-style:normal}
+.collage-bar-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.collage-bar-row .collage-bar-track{background:repeating-linear-gradient(90deg,#23261f,#23261f 1px,#282c23 1px,#282c23 3px);border-radius:4px}
+.collage-bar-block{position:absolute;top:3px;bottom:3px;min-width:8px;border-radius:4px;background:#55643f;border:1px solid #7fa04a;cursor:grab;touch-action:none;box-shadow:0 1px 0 #0006}
+.collage-bar-row.pinned .collage-bar-block{background:#78a13e;border-color:#a3cd63}
+.collage-bar-zone{position:absolute;top:0;bottom:0;pointer-events:none}
+.collage-bar-zone.arrive{left:0;background:linear-gradient(90deg,#ffffff3a,#ffffff08)}
+.collage-bar-zone.visible{background:transparent}
+.collage-bar-zone.depart{right:0;background:linear-gradient(270deg,#d9b35d55,#d9b35d08);border-left:1px dashed #ffffff44}
+.collage-bar-line{position:absolute;top:-2px;bottom:-2px;width:8px;margin-left:-4px;border:0;padding:0;border-radius:3px;background:#e8ecdf;box-shadow:0 0 0 1px #141a0c99;cursor:ew-resize;touch-action:none}
+.collage-bar-line:hover{background:#fff}
+.collage-bar-line.start{background:#eef1e8}
+.collage-bar-line.land{background:#a3cd63}
+.collage-bar-line.leave{background:#d9b35d}
+.collage-bar-line.gone{background:#e07a5f}
+.collage-bar-ghost{position:absolute;top:7px;bottom:7px;border:1px dashed #6c7660;border-radius:4px;pointer-events:none;opacity:.75}
+.collage-bar-playhead{position:absolute;top:-3px;bottom:-3px;width:1px;background:#f2f4ee;pointer-events:none;box-shadow:0 0 3px #0009}
+.collage-bar-values{display:flex;justify-content:flex-end;align-items:center;gap:4px}
+.collage-bar-values em{font:700 8px Manrope;color:#a7ada0;font-style:normal;white-space:nowrap;min-width:24px;text-align:right}
+.collage-bar-values em.land{color:#a3cd63}
+.collage-bar-values em.leave{color:#d9b35d}
+.collage-bar-values em.until{color:#e07a5f}
+.collage-bar-auto{border:1px solid #4a4f45;background:#23261f;color:#c9cdc4;font:800 8px Manrope;border-radius:4px;padding:0 4px;height:14px;cursor:pointer}
+.collage-bar-auto:hover{border-color:#78a13e;color:#fff}
+@media (max-width:1240px){.collage-bar-ruler,.collage-bar-row{grid-template-columns:minmax(0,88px) minmax(0,1fr) 108px}}
 .collage-preview-controls{position:absolute;top:8px;right:8px;z-index:8;display:flex;align-items:center;gap:2px;padding:3px;border:1px solid #ffffff30;border-radius:7px;background:#111d;color:#f4f6f0;box-shadow:0 2px 8px #0005;backdrop-filter:blur(6px)}
 .collage-preview-controls button{height:25px;display:flex;align-items:center;justify-content:center;gap:4px;padding:0 6px;border:1px solid transparent;border-radius:4px;background:transparent;color:inherit;font:700 8px Manrope,sans-serif;cursor:pointer;transition:background .12s,border-color .12s,color .12s}
 .collage-preview-controls button:hover:not(:disabled){background:#ffffff18;border-color:#ffffff26}

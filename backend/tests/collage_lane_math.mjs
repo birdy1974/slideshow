@@ -53,6 +53,8 @@ const out = []
 for (const c of input.cases) {
   const rect = c.rect ?? null
   const span = c.span
+  const fps = Number.isFinite(c.fps) ? c.fps : undefined
+  const gap = Number.isFinite(c.gap) ? c.gap : undefined
   const has = c.at !== undefined && c.until !== undefined
   out.push({
     secondsAt: m.secondsAt(rect, span, c.x ?? 0),
@@ -63,6 +65,23 @@ for (const c of input.cases) {
     pinStop: has ? m.pinStop(rect, span, c.x ?? 0, c.at) : null,
     edgeStart: has ? m.dragEdge(rect, span, c.from ?? 0, c.to ?? 0, c.at, c.until, 'start') : null,
     edgeEnd: has ? m.dragEdge(rect, span, c.from ?? 0, c.to ?? 0, c.at, c.until, 'end') : null,
+
+    // The four boundaries of one row: each dragged on its own, the body slid, the group
+    // slid, and each pinned at the pointer. `gap` 0 is the cut case (a photo that leaves
+    // on `none` has no fly to protect).
+    window: c.window ? {
+      dragStart: m.dragBoundary(rect, span, c.from ?? 0, c.to ?? 0, c.window, 'start', fps, gap),
+      dragLand: m.dragBoundary(rect, span, c.from ?? 0, c.to ?? 0, c.window, 'land', fps, gap),
+      dragLeave: m.dragBoundary(rect, span, c.from ?? 0, c.to ?? 0, c.window, 'leave', fps, gap),
+      dragGone: m.dragBoundary(rect, span, c.from ?? 0, c.to ?? 0, c.window, 'gone', fps, gap),
+      slide: m.slideWindow(rect, span, c.from ?? 0, c.to ?? 0, c.window, fps),
+      slideGroup: m.slideGroup(rect, span, c.from ?? 0, c.to ?? 0, c.window, c.others ?? [], fps),
+      pinStart: m.pinBoundary(rect, span, c.x ?? 0, c.window, 'start', fps, gap),
+      pinLand: m.pinBoundary(rect, span, c.x ?? 0, c.window, 'land', fps, gap),
+      pinLeave: m.pinBoundary(rect, span, c.x ?? 0, c.window, 'leave', fps, gap),
+      pinGone: m.pinBoundary(rect, span, c.x ?? 0, c.window, 'gone', fps, gap),
+      gap: m.edgeGap('land', gap),
+    } : null,
     selection: m.nextSelection(c.sel ?? [], c.index ?? 0, c.mode ?? 'single', c.count ?? 0),
     group: c.anchor ? m.groupShift(rect, span, c.from ?? 0, c.to ?? 0, c.anchor, c.others ?? []) : null,
     burst: runBurst(m, c.script),

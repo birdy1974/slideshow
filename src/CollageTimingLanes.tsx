@@ -17,9 +17,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { CollageSpec } from './collageCore'
 import { entranceLength, exitChoice, exitFlyLength, exitMode, exitStart, photoAt, photoDelay, photoStart, photoUntil } from './collageCore'
-import { MIN_WINDOW, dragEdge, groupShift, moveWindow, nextSelection, pinStart, pinStop } from './CollageLaneMath'
+import { LANE_FPS, MIN_WINDOW, dragEdge, groupShift, moveWindow, nextSelection, pinStart, pinStop } from './CollageLaneMath'
 import type { LaneRect } from './CollageLaneMath'
 
+// `groupShift` takes an fps as its 7th argument and the lane's two-edge drags are the
+// only callers, so the rate below is threaded through every one of them.
 
 export interface CollageTimingLanesProps {
   spec: CollageSpec
@@ -35,6 +37,11 @@ export interface CollageTimingLanesProps {
   onSelected: (next: number[]) => void
   /** '' clears the field, which is the same thing as "the schedule owns it". */
   onChange: (index: number, lane: 'at' | 'until', seconds: string) => void
+  /** The output frame rate the MP4 will be cut at. The lane snaps every value it writes
+   *  to a whole frame of *that* clock, because a boundary between two frames is not a
+   *  choice but a surprise: the browser changes on the number and FFmpeg on the frame.
+   *  Default `LANE_FPS`, which is the renderer's own default. */
+  fps?: number
 }
 
 interface Drag {
@@ -78,9 +85,10 @@ export function photoWindow (spec: CollageSpec, i: number): { from: number; to: 
   return { from, to: Math.max(to, from + MIN_WINDOW) }
 }
 
-export function CollageTimingLanes({ spec, duration, selected, onSelected, onChange }: CollageTimingLanesProps) {
+export function CollageTimingLanes({ spec, duration, selected, onSelected, onChange, fps = LANE_FPS }: CollageTimingLanesProps) {
   const photos = spec.photos ?? []
   const span = Math.max(0.5, Number(duration) || 0.5)
+  const rate = Number.isFinite(fps) && fps > 0 ? fps : LANE_FPS
   const lanes = useRef<HTMLDivElement | null>(null)
   const drag = useRef<Drag | null>(null)
   const [moving, setMoving] = useState(false)
@@ -162,12 +170,12 @@ export function CollageTimingLanes({ spec, duration, selected, onSelected, onCha
       if (!held) return
       const to = event.clientX
       if (held.kind === 'both') {
-        const next = moveWindow(held.rect, span, held.x0, to, held.at, held.until)
+        const next = moveWindow(held.rect, span, held.x0, to, held.at, held.until, rate)
         onChange(held.index, 'at', String(next.at))
         onChange(held.index, 'until', String(next.until))
         if (held.group.length) {
           // Same shift, own width, own clamp — see `groupShift`.
-          const moved = groupShift(held.rect, span, held.x0, to, { at: held.at, until: held.until }, held.group)
+          const moved = groupShift(held.rect, span, held.x0, to, { at: held.at, until: held.until }, held.group, rate)
           held.group.forEach((g, k) => {
             onChange(g.index, 'at', String(moved[k].at))
             onChange(g.index, 'until', String(moved[k].until))
@@ -177,7 +185,7 @@ export function CollageTimingLanes({ spec, duration, selected, onSelected, onCha
       }
       // One edge at a time: the other end is left exactly where it is, which is
       // what makes the far edge a *start* or a *stop* and not a duration.
-      const value = dragEdge(held.rect, span, held.x0, to, held.at, held.until, held.kind)
+      const value = dragEdge(held.rect, span, held.x0, to, held.at, held.until, held.kind, rate)
       onChange(held.index, held.kind === 'start' ? 'at' : 'until', String(value))
     }
     const off = () => end()
@@ -189,7 +197,7 @@ export function CollageTimingLanes({ spec, duration, selected, onSelected, onCha
       window.removeEventListener('pointerup', off)
       window.removeEventListener('pointercancel', off)
     }
-  }, [moving, span, onChange, end])
+  }, [moving, span, rate, onChange, end])
 
   /** Shift/Ctrl-click on the track itself: pin one end at the pointer, leaving the
    *  other to the schedule or to whatever is already written. */
@@ -198,9 +206,9 @@ export function CollageTimingLanes({ spec, duration, selected, onSelected, onCha
     const win = photoWindow(spec, index)
     const rect = trackOf(event.currentTarget)
     if (which === 'at') {
-      onChange(index, 'at', String(pinStart(rect, span, event.clientX, win.to)))
+      onChange(index, 'at', String(pinStart(rect, span, event.clientX, win.to, rate)))
     } else {
-      onChange(index, 'until', String(pinStop(rect, span, event.clientX, win.from)))
+      onChange(index, 'until', String(pinStop(rect, span, event.clientX, win.from, rate)))
     }
     if (!selected.includes(index)) onSelected([index])
     event.preventDefault()

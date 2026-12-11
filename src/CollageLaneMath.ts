@@ -21,10 +21,14 @@
  *  nothing about it vertical. */
 export interface LaneRect { left: number; width: number }
 
-/** The render is 25 frames a second, so a fortieth-of-a-second grid is the finest
- *  unit that still means something: every value the lane writes is a whole frame of
- *  the MP4 (and the beats it snaps to were found on that same clock). */
-export const LANE_FPS = 25
+/** The clock the lane writes on — the *output* frame rate, because a time between two
+ *  frames is not a choice but a surprise: the browser changes on the number and FFmpeg on
+ *  the frame, so a lane that snapped to something else could show a boundary the MP4
+ *  never draws. 30 is what the renderer assumes when the project says nothing
+ *  (`frameRate` in `backend/app/renderer.py`), and the popup overrides it by passing its
+ *  own `fps` to every function below. `quantise_seconds()` in `backend/app/collage.py` is
+ *  the same rule on the render's side. */
+export const LANE_FPS = 30
 /** The narrowest window worth writing: below it the entrance has no room and the
  *  engine refuses the stop anyway (see `exit_start` in `backend/app/collage.py`). */
 export const MIN_WINDOW = 0.12
@@ -59,25 +63,28 @@ export function deltaSeconds (rect: LaneRect | null | undefined, span: number, f
  *  window moves, and it never leaves the lane. */
 export function moveWindow (
   rect: LaneRect | null | undefined, span: number, fromX: number, toX: number, at: number, until: number,
+  fps: number = LANE_FPS,
 ): { at: number; until: number } {
   const width = Math.max(MIN_WINDOW, until - at)
-  const from = snapSeconds(Math.max(0, Math.min(span - width, at + deltaSeconds(rect, span, fromX, toX))))
+  const from = snapSeconds(Math.max(0, Math.min(span - width, at + deltaSeconds(rect, span, fromX, toX))), fps)
   return { at: from, until: from + width }
 }
 
 /** Shift-click: pin the arrival where the pointer is. It cannot pass the stop, and
  *  it cannot eat the window the photo needs to be seen arriving. */
-export function pinStart (rect: LaneRect | null | undefined, span: number, clientX: number, until: number): number {
-  const t = snapSeconds(secondsAt(rect, span, clientX))
+export function pinStart (
+  rect: LaneRect | null | undefined, span: number, clientX: number, until: number, fps: number = LANE_FPS,
+): number {
+  const t = snapSeconds(secondsAt(rect, span, clientX), fps)
   return Math.max(0, Math.min(t, until - MIN_WINDOW))
 }
 
 /** Ctrl/⌘-click: pin the *departure* — the instant the photo is fully gone, which
  *  is where the exit's own fly ends, not where it starts. */
 export function pinStop (
-  rect: LaneRect | null | undefined, span: number, clientX: number, at: number,
+  rect: LaneRect | null | undefined, span: number, clientX: number, at: number, fps: number = LANE_FPS,
 ): number {
-  const t = snapSeconds(secondsAt(rect, span, clientX))
+  const t = snapSeconds(secondsAt(rect, span, clientX), fps)
   return Math.min(span, Math.max(t, at + MIN_WINDOW))
 }
 
@@ -119,26 +126,110 @@ export function nextSelection (current: number[], index: number, mode: Selection
  */
 export function groupShift (
   rect: LaneRect | null | undefined, span: number, fromX: number, toX: number,
-  anchor: { at: number; until: number }, others: { at: number; until: number }[],
+  anchor: { at: number; until: number }, others: { at: number; until: number }[], fps: number = LANE_FPS,
 ): { at: number; until: number }[] {
-  const moved = moveWindow(rect, span, fromX, toX, anchor.at, anchor.until)
+  const moved = moveWindow(rect, span, fromX, toX, anchor.at, anchor.until, fps)
   const delta = moved.at - anchor.at
   return (others || []).map(o => {
     const width = Math.max(MIN_WINDOW, o.until - o.at)
-    const from = snapSeconds(Math.max(0, Math.min(span - width, o.at + delta)))
+    const from = snapSeconds(Math.max(0, Math.min(span - width, o.at + delta)), fps)
     return { at: from, until: from + width }
   })
+}
+
+/**
+ * One photo's window as the timing bar draws it: four instants, in order.
+ *
+ * `start` is the arrival, `land` the instant the entrance is over, `leave` where the
+ * departure begins and `gone` where it ends. The engine already knows all four
+ * (`photo_window()` in `backend/app/collage.py`, `photoWindow()` in `collageCore.ts`);
+ * this is the shape the bar drags.
+ */
+export interface LaneWindow { start: number; land: number; leave: number; gone: number }
+
+/** Which boundary a pointer is holding. Named for what the person sees, not for the
+ *  field: `start` writes `at`, `land` writes `land`, `leave` writes `leave`, `gone`
+ *  writes `until`. */
+export type LaneEdge = 'start' | 'land' | 'leave' | 'gone'
+
+/** The gap a dragged boundary must leave its neighbour: the entrance floor on the left
+ *  pair, the fly floor on the right pair (0 when the photo leaves on a cut, because a cut
+ *  has no span to protect). */
+export function edgeGap (edge: LaneEdge, minGap = MIN_WINDOW): number {
+  return Math.max(0, Number(minGap) || 0)
+}
+
+/** One boundary dragged, with the other three held where they are. Every boundary is
+ *  clamped between its neighbours — a window dragged shut stops at the floor rather than
+ *  crossing over, because a `land` before its `at` or a `leave` after the `until` is not a
+ *  timing and both gates drop it, which would make the handle snap back for no reason the
+ *  person can see. */
+export function dragBoundary (
+  rect: LaneRect | null | undefined, span: number, fromX: number, toX: number,
+  win: LaneWindow, edge: LaneEdge, fps: number = LANE_FPS, gap = MIN_WINDOW,
+): LaneWindow {
+  const g = Math.max(0, Number(gap) || 0)
+  const next = { ...win }
+  const moved = snapSeconds(win[edge] + deltaSeconds(rect, span, fromX, toX), fps)
+  if (edge === 'start') next.start = Math.max(0, Math.min(moved, win.land - g))
+  else if (edge === 'land') next.land = Math.min(span, Math.max(moved, win.start + g))
+  else if (edge === 'leave') next.leave = Math.min(win.gone - g, Math.max(moved, win.land))
+  else next.gone = Math.min(span, Math.max(moved, win.leave + g))
+  return next
+}
+
+/** The body of a bar dragged: the whole window slides, every span inside it kept, because
+ *  that is what "move this photo later" means and not "retime its entrance". */
+export function slideWindow (
+  rect: LaneRect | null | undefined, span: number, fromX: number, toX: number,
+  win: LaneWindow, fps: number = LANE_FPS,
+): LaneWindow {
+  const width = Math.max(0, win.gone - win.start)
+  const from = snapSeconds(Math.max(0, Math.min(span - width, win.start + deltaSeconds(rect, span, fromX, toX))), fps)
+  const delta = from - win.start
+  return { start: from, land: win.land + delta, leave: win.leave + delta, gone: win.gone + delta }
+}
+
+/** Every selected row shifted by the same amount as the one being held, each keeping its
+ *  own four spans — the group version of `slideWindow`, and the reason a bar can be dragged
+ *  on a five-photo collage without retiming four of them by hand. */
+export function slideGroup (
+  rect: LaneRect | null | undefined, span: number, fromX: number, toX: number,
+  anchor: LaneWindow, others: LaneWindow[], fps: number = LANE_FPS,
+): LaneWindow[] {
+  const moved = slideWindow(rect, span, fromX, toX, anchor, fps)
+  const delta = moved.start - anchor.start
+  return (others || []).map(win => {
+    const width = Math.max(0, win.gone - win.start)
+    const from = snapSeconds(Math.max(0, Math.min(span - width, win.start + delta)), fps)
+    const shift = from - win.start
+    return { start: from, land: win.land + shift, leave: win.leave + shift, gone: win.gone + shift }
+  })
+}
+
+/** Click-to-pin at the pointer, the four-boundary version of `pinStart`/`pinStop`: a click
+ *  on a boundary line puts that boundary there and pushes nothing else past it. */
+export function pinBoundary (
+  rect: LaneRect | null | undefined, span: number, clientX: number,
+  win: LaneWindow, edge: LaneEdge, fps: number = LANE_FPS, gap = MIN_WINDOW,
+): LaneWindow {
+  const g = Math.max(0, Number(gap) || 0)
+  const t = snapSeconds(secondsAt(rect, span, clientX), fps)
+  if (edge === 'start') return { ...win, start: Math.max(0, Math.min(t, win.land - g)) }
+  if (edge === 'land') return { ...win, land: Math.min(span, Math.max(t, win.start + g)) }
+  if (edge === 'leave') return { ...win, leave: Math.min(win.gone - g, Math.max(t, win.land)) }
+  return { ...win, gone: Math.min(span, Math.max(t, win.leave + g)) }
 }
 
 /** One edge, dragged: the same clamp as the pin, from a delta instead of a
  *  position, because grabbing an edge you cannot see the far end of. */
 export function dragEdge (
   rect: LaneRect | null | undefined, span: number, fromX: number, toX: number, at: number, until: number,
-  edge: 'start' | 'end',
+  edge: 'start' | 'end', fps: number = LANE_FPS,
 ): number {
   const delta = deltaSeconds(rect, span, fromX, toX)
-  if (edge === 'start') return Math.max(0, Math.min(snapSeconds(at + delta), until - MIN_WINDOW))
-  return Math.min(span, Math.max(snapSeconds(until + delta), at + MIN_WINDOW))
+  if (edge === 'start') return Math.max(0, Math.min(snapSeconds(at + delta, fps), until - MIN_WINDOW))
+  return Math.min(span, Math.max(snapSeconds(until + delta, fps), at + MIN_WINDOW))
 }
 /**
  * One write-ahead slot, for a popup that patches a spec it was *handed*.
