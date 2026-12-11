@@ -304,13 +304,15 @@ def _boxes(ffmpeg: str, item: dict, frames: int, compact: bool) -> list[dict]:
         across = [sum(f[x::W]) for x in range(W)]                 # per column
         total = sum(across)
         if total < 255 * 40:                      # nothing on screen to measure
-            out.append({"seen": False, "x0": 0.0, "x1": 0.0, "cx": float("nan"),
-                        "cy": float("nan"), "w": 0.0})
+            out.append({"seen": False, "x0": 0.0, "x1": 0.0, "y0": 0.0, "y1": 0.0,
+                        "w": 0.0, "h": 0.0, "cx": float("nan"), "cy": float("nan")})
             continue
         cut = max(across) * 0.12
         live = [x for x, v in enumerate(across) if v > cut]
         x0, x1 = live[0], live[-1] + 1
+        livey = [y for y, v in enumerate(down) if v > max(down) * 0.12]
         out.append({"seen": True, "x0": float(x0), "x1": float(x1), "w": float(x1 - x0),
+                    "y0": float(livey[0]), "y1": float(livey[-1] + 1), "h": float(livey[-1] - livey[0] + 1),
                     "cx": sum((x + 0.5) * v for x, v in enumerate(across)) / total,
                     "cy": sum((y + 0.5) * v for y, v in enumerate(down)) / total})
     return out

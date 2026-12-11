@@ -2622,6 +2622,16 @@ def photo_state(spec: dict[str, Any], i: int, t: float, lead_in: float = 0.0, as
         st = _entrance_state(spec, i, ex_anim, ex_start, ex_ent,
                              ENTRANCE_FADE.get(ex_anim, 0.0) / ex_spd, ex_spd,
                              ex_start + ex_ent * (1 - ex_q), push)
+    end = photo_end(spec, i)
+    if end:
+        # The arrival's own curve carries the photo to the place the person wrote, so A1's
+        # delays and A1's six clocks move it together with everything else the arrival does.
+        qe = entrance_progress(spec, i, ti, t0, ent)
+        st["dx"] += end.get("dx", 0.0) * qe
+        st["dy"] += end.get("dy", 0.0) * qe
+        if end.get("zoom") is not None:
+            st["scale"] *= 1 + (end["zoom"] - 1.0) * qe
+        st["rot"] += end.get("rot", 0.0) * qe
     if photo_ken_burns(spec, i):
         land = t0 + ent
         dur = collage_duration(spec)
@@ -3006,6 +3016,46 @@ def focus_shift(spec: dict[str, Any], i: int, st: dict[str, float], aspect: floa
     sw = st["scale"] * abs(st["scaleX"])
     return ((fx - 50.0) / 100.0 * pl["w"] * (1.0 - sw),
             (fy - 50.0) / 100.0 * h * (1.0 - st["scale"]))
+
+
+# The authored finish state. FotoMagico lets a person write the layer's other keyframe —
+# the one it ends at — and this app has only ever generated it: the cascade decides where a
+# photo lands, the ladder decides how it gets there. `endX`/`endY`/`endZoom`/`endRotate`
+# are the exception, spelled as an offset from where the machine would have left it, so an
+# authored end composes with the Free arrangement, the seeded scatter and a re-roll instead
+# of fighting them. Zero (and a zoom of 1) means "nothing authored" and is never written.
+END_RANGE = 60.0                 # % of the frame, how far a photo may be sent from its spot
+END_ZOOM_MIN, END_ZOOM_MAX = 0.3, 3.0
+END_ROT_MAX = 180.0
+END_FIELDS = (("endX", "dx", -END_RANGE, END_RANGE, 0.0),
+              ("endY", "dy", -END_RANGE, END_RANGE, 0.0),
+              ("endZoom", "zoom", END_ZOOM_MIN, END_ZOOM_MAX, 1.0),
+              ("endRotate", "rot", -END_ROT_MAX, END_ROT_MAX, 0.0))
+
+
+def photo_end(spec: dict[str, Any], i: int) -> dict[str, float] | None:
+    """The size/where photo i is authored to *end up*, or None when nobody said.
+
+    Offsets, not absolutes: `dx` is % of the frame from the centre the layout gave the
+    photo, `zoom` a multiplier of the size it rests at, `rot` degrees from its resting
+    tilt. Junk reads as "not authored", field by field, so one bad number cannot teleport
+    a photo across the frame. Twin of `photoEnd()`.
+    """
+    photos = spec.get("photos") or []
+    if not (0 <= i < len(photos)) or not isinstance(photos[i], dict):
+        return None
+    photo = photos[i]
+    out: dict[str, float] = {}
+    for key, name, lo, hi, blank in END_FIELDS:
+        raw = photo.get(key)
+        try:
+            v = float(raw) if raw is not None and not isinstance(raw, bool) else None
+        except (TypeError, ValueError):
+            v = None
+        if v is None or not math.isfinite(v) or v == blank:
+            continue
+        out[name] = max(lo, min(hi, v))
+    return out or None
 
 
 def motion_spin(spec: dict[str, Any], i: int) -> float:
@@ -3404,7 +3454,13 @@ def normalize_collage(item: dict[str, Any]) -> dict[str, Any] | None:
                                    ("turnTo", -TURN_RANGE, TURN_RANGE, 0.0),
                                    ("zoomTo", ZOOM_RANGE_MIN, ZOOM_RANGE_MAX, 0.0),
                                    ("fx", 0.0, 100.0, 50.0),
-                                   ("fy", 0.0, 100.0, 50.0)):
+                                   ("fy", 0.0, 100.0, 50.0),
+                                   # the authored finish state, kept the same way: a zero that
+                                   # means "no offset" is not a value anyone typed in
+                                   ("endX", -END_RANGE, END_RANGE, 0.0),
+                                   ("endY", -END_RANGE, END_RANGE, 0.0),
+                                   ("endZoom", END_ZOOM_MIN, END_ZOOM_MAX, 1.0),
+                                   ("endRotate", -END_ROT_MAX, END_ROT_MAX, 0.0)):
             raw_v = p.get(key)
             try:
                 v = float(raw_v) if raw_v is not None and not isinstance(raw_v, bool) else None
@@ -3893,7 +3949,8 @@ def collage_graph(item: dict[str, Any], width: int, height: int, fps: float,
         # canvas before it rotates, and a canvas narrower than the mat clips
         # it (a wide mat turned 90° is a tall box).
         rest = math.radians(pl["rot"])
-        reach = max(abs(rest)
+        end_head = math.radians(abs((photo_end(spec, i) or {}).get("rot", 0.0)))
+        reach = max(abs(rest) + end_head
                     + math.radians(choreography_spin(anim, ex_mode, photo_sway(spec, i),
                                                      mo_id, mo_amt, motion_spin(spec, i))),
                     MIN_TILT_HEADROOM)
@@ -4103,6 +4160,18 @@ def collage_graph(item: dict[str, Any], width: int, height: int, fps: float,
                 # photo_state() uses.
                 q_raw = f"min({q_raw},{q_rev})"
         q_ent = entrance_progress_expr(spec, i, t0, ent, q_raw)
+        # The authored finish state, on the arrival's own curve: the same `entrance_progress`
+        # the preview samples, so the ghost on the stage and the MP4 agree on when the photo
+        # is halfway to where it was sent.
+        end = photo_end(spec, i)
+        end_x = end_y = end_r = ""
+        if end:
+            if end.get("dx"):
+                end_x = fly_term(end["dx"] / 100 * width, q_ent)
+            if end.get("dy"):
+                end_y = fly_term(end["dy"] / 100 * height, q_ent)
+            if end.get("rot"):
+                end_r = fly_term(end["rot"], q_ent)
         q_drop = q_flip = q_slide = q_tumble = q_brush = q_glitch = q_ent
         extra_x = extra_y = extra_r = ""
         if anim == "slide":
@@ -4175,9 +4244,9 @@ def collage_graph(item: dict[str, Any], width: int, height: int, fps: float,
             # The old expression converted the 14° swing amplitude twice,
             # leaving only ~0.24° of motion in the rendered MP4 even though
             # the editor preview uses the full pendulum curve.
-            ang = f"({_n(pl['rot'])}+14*exp(-1.3*{tau})*cos(2*PI*{tau}/1.6){ex_r}{extra_r}{sway_r}{mo_r})*PI/180"
-        elif extra_r or sway_r or ex_r or mo_r or abs(pl["rot"]) > 0.01:
-            ang = f"({_n(pl['rot']) if abs(pl['rot']) > 0.01 else '0'}{ex_r}{extra_r}{sway_r}{mo_r})*PI/180"
+            ang = f"({_n(pl['rot'])}+14*exp(-1.3*{tau})*cos(2*PI*{tau}/1.6){end_r}{ex_r}{extra_r}{sway_r}{mo_r})*PI/180"
+        elif end_r or extra_r or sway_r or ex_r or mo_r or abs(pl["rot"]) > 0.01:
+            ang = f"({_n(pl['rot']) if abs(pl['rot']) > 0.01 else '0'}{end_r}{ex_r}{extra_r}{sway_r}{mo_r})*PI/180"
         else:
             ang = ""
         rot_seg = f",rotate='{ang}':c=black@0.0" if ang else ""
@@ -4269,6 +4338,9 @@ def collage_graph(item: dict[str, Any], width: int, height: int, fps: float,
             reveal = is_reveal(anim) or (ex_mode == "reverse" and is_reveal(ex_anim))
             varies = (anim in SCALE_ANIMS or anim in GEOM_SCALES
                       or depth_on(i) or photo_ken_burns(spec, i) or mo_id in SCALE_MOTIONS or reveal
+                      # an authored finish size is a size change like any other: it needs the
+                      # ladder, because `scale` freezes its output dimensions at init
+                      or (photo_end(spec, i) or {}).get("zoom") is not None
                       # a mirrored exit re-runs the same size changes, so the
                       # levels have to be sampled across the fly as well
                       or (ex_mode == "reverse" and (reveal or anim in SCALE_ANIMS or anim in GEOM_SCALES
@@ -4589,8 +4661,8 @@ def collage_graph(item: dict[str, Any], width: int, height: int, fps: float,
                     focus_x = f"+{_n((ffx - 50.0) / 100.0 * mat_w / (cw or 1))}*({cw}-({w_expr}))"
                 if ffy != 50.0:
                     focus_y = f"+{_n((ffy - 50.0) / 100.0 * mat_h / (ch or 1))}*({ch}-({h_expr}))"
-            x_expr = f"{_n(ax_px - max_w / 2)}{focus_x}{ex_x}{extra_x}{mo_x}"
-            y_expr = f"{_n(ay_px - max_h / 2)}{focus_y}{fall}{ex_y}{extra_y}{mo_y}"
+            x_expr = f"{_n(ax_px - max_w / 2)}{end_x}{focus_x}{ex_x}{extra_x}{mo_x}"
+            y_expr = f"{_n(ay_px - max_h / 2)}{end_y}{focus_y}{fall}{ex_y}{extra_y}{mo_y}"
             visible = enable_expr([[max(0.0, t0 - 0.003), None if t_end is None else t_end + 0.003]])
             lines.append(f"[{prev}][lv{i}_compact]overlay=x='{x_expr}':y='{y_expr}'{visible}{off}[o{i}];")
             prev = f"o{i}"
@@ -4624,8 +4696,8 @@ def collage_graph(item: dict[str, Any], width: int, height: int, fps: float,
                 ffx, ffy = photo_focus(spec, i)
                 focus_x = (ffx - 50.0) / 100.0 * mat_w * (1.0 - (W / cw if cw else 1.0))
                 focus_y = (ffy - 50.0) / 100.0 * mat_h * (1.0 - (H / ch if ch else 1.0))
-            x_expr = f"{_n(ax_px - W / 2 + focus_x)}{ex_x}{extra_x}{mo_x}"
-            y_expr = f"{_n(ay_px - H / 2 + focus_y)}{fall}{ex_y}{extra_y}{mo_y}"
+            x_expr = f"{_n(ax_px - W / 2 + focus_x)}{end_x}{ex_x}{extra_x}{mo_x}"
+            y_expr = f"{_n(ay_px - H / 2 + focus_y)}{end_y}{fall}{ex_y}{extra_y}{mo_y}"
             enable = enable_expr(windows)
             # The reveal mask, with this level's step of the sweep baked in. It
             # rides on the sprite's own box — the same box the preview masks —

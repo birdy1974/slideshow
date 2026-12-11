@@ -329,3 +329,29 @@ each ladder level knows its own literal size, so each gets its own correction, a
 single-sprite variant gets the same term as an expression (`cw − w_expr`). The two variants
 must be patched together, and both are rendered in `test_collage_focus_zoom.py`: the point
 stays inside ~1.4 px of where it was as the photo grows by 55%.
+
+### A2 as built — "Ends at"
+
+Four optional per-photo fields, each an **offset from the generated result** rather than a
+replacement of it, so a Free drag, a seeded scatter and a re-roll of the arrangement still own
+the photo's resting place and the destination rides along with it:
+
+| field | means | blank (never written) | range |
+|---|---|---|---|
+| `endX` / `endY` | where it ends, % of the frame from the spot the layout gave it | 0 | ±60 |
+| `endZoom` | the size it ends at, as a share of its resting size | 1.0 | 0.3 … 3 |
+| `endRotate` | the angle it ends at, degrees from its resting tilt | 0 | ±180 |
+
+They are carried there by `entrance_progress()` (A1) — the same six clocks, the same two
+delays — which is what stops the destination reading as a jump: the photo arrives *towards* it.
+The render needs three things and no new filter: the offset as a term on the arrival's progress
+expression in `overlay=x=`/`y=`, the end size on the **size ladder** (`scale` freezes its
+output dimensions at init, so an unsampled end size renders as no size change at all — there is
+a test whose only job is that), and the authored turn added to the **sprite canvas headroom**,
+or a photo that ends on its side loses its corners.
+
+Known limit, stated rather than hidden: the destination is a share of the *offset*, so an
+arrangement that later moves the photo moves the destination with it. That is the trade for
+keeping the cascade — FotoMagico's absolute stage coordinates would have meant materialising
+the generated start on first edit, which is the defect this app already carries for absolute
+times.

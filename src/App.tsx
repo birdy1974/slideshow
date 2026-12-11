@@ -15,7 +15,7 @@ import {
 import type { EtaSample, JobKind, RenderRate } from './renderEstimate'
 import type { MediaItem } from './mediaItem'
 import { animHasDirection, animLabelOf, animSpeed, ANIM_FAMILIES, COLLAGE_GEOM_CHOICES,
-  COLLAGE_LOOK_ENTRANCE_CHOICES, collageAnimRows, collageShuffle, COLLAGE_EXIT_ROWS, animHintOf, exitChoice, entranceLength, COLLAGE_REVEAL_CHOICES, COLLAGE_REVEAL_GEOM, isCollageReveal, revealMaskStyle, MAX_COLLAGE_PHOTOS, MOTION_AMOUNT_MAX, MOTION_AMOUNT_MIN, MOTION_DURATION_MAX, MOTION_DURATION_MIN, MOVE_RANGE, TURN_RANGE, ZOOM_RANGE_MIN, ZOOM_RANGE_MAX, FOCUS_DEFAULT, COLLAGE_LOOK_ANIMS, COLLAGE_TARGET_MOTIONS, COLLAGE_SCALE_MOTIONS, COLLAGE_TEMPLATES, bgBlurCssPx, bgFitStyle, cameraState, collageDuration, collageTemplate, defaultDelay, arrangementSlots, exitSpeed, exitTotal, frameBorderFrac, frameClipPath, freeDragCenter, freeFromDisplayed, matFilterCss, matHeight, normalizeCollage, photoDelay, photoFrame, photoShape, photoSize, photoStart, photoState, photoAnim, photoAspect, photoLookAnim, photoLookState, photoMatHeight, photoMotion, photoMove, photoTilt, photoTurnTo, photoZoomTo, photoFocus, hasFocus, focusShift, pinAnchor, placements, pointerAngle, rotateDragTilt, rotateKnobLift, scaleAllPhotoSizes, selectionAfterMove, selectionAfterRemove, setPhotoRot, setPhotoSize, slideLocalBeats, type CollageAnim, type CollageAnimFamily, type CollageAnimation,
+  COLLAGE_LOOK_ENTRANCE_CHOICES, collageAnimRows, collageShuffle, COLLAGE_EXIT_ROWS, animHintOf, exitChoice, entranceLength, COLLAGE_REVEAL_CHOICES, COLLAGE_REVEAL_GEOM, isCollageReveal, revealMaskStyle, MAX_COLLAGE_PHOTOS, MOTION_AMOUNT_MAX, MOTION_AMOUNT_MIN, MOTION_DURATION_MAX, MOTION_DURATION_MIN, MOVE_RANGE, TURN_RANGE, ZOOM_RANGE_MIN, ZOOM_RANGE_MAX, FOCUS_DEFAULT, COLLAGE_LOOK_ANIMS, COLLAGE_TARGET_MOTIONS, COLLAGE_SCALE_MOTIONS, COLLAGE_TEMPLATES, bgBlurCssPx, bgFitStyle, cameraState, collageDuration, collageTemplate, defaultDelay, arrangementSlots, exitSpeed, exitTotal, frameBorderFrac, frameClipPath, freeDragCenter, freeFromDisplayed, matFilterCss, matHeight, normalizeCollage, photoDelay, photoFrame, photoShape, photoSize, photoStart, photoState, photoAnim, photoAspect, photoLookAnim, photoLookState, photoMatHeight, photoMotion, photoMove, photoTilt, photoTurnTo, photoZoomTo, photoFocus, photoEnd, hasFocus, focusShift, pinAnchor, placements, pointerAngle, rotateDragTilt, rotateKnobLift, scaleAllPhotoSizes, selectionAfterMove, selectionAfterRemove, setPhotoRot, setPhotoSize, slideLocalBeats, type CollageAnim, type CollageAnimFamily, type CollageAnimation,
   captionFontFamily, captionLayout, COLLAGE_BG_FITS, photoCaption, type CollageCaption, type CollageBgFit, type CollageExit, type CollageFrameShape, type CollageLookAnim, type CollageMotion, type CollagePhoto, type CollageShape, type CollageSpec, type CollageStickers } from './collageCore'
 import { MovieEditor, movieIsTrimmed, movieKeptLabel } from './MovieEditor'
 import { CollageEditorV2 } from './CollageEditorV2'
@@ -3754,18 +3754,25 @@ function CollagePhotos({ item, clock, onMovePhoto, onRotatePhoto, onMoveTarget, 
       // a sibling of the mats, so no photo stacked on top can hide it, and it
       // counters the layer's scale-down so its line stays visible.
       const ghost = targetBoxRef.current
-      if (ghost && targetKind && selectIndex !== null && geo[selectIndex]) {
+      // An authored finish state gets the same dashed box: it is the same kind of promise —
+      // "this is where the photo will be" — written by hand instead of by a motion.
+      const endState = showMotionTarget && selectIndex !== null ? photoEnd(spec, selectIndex) : undefined
+      const endZoom = endState?.zoom ?? 1
+      const hasGhost = !!targetKind || (!!endState && showMotionTarget)
+      if (ghost && hasGhost && selectIndex !== null && geo[selectIndex]) {
         const g = geo[selectIndex]
-        const mv = targetKind === 'move' ? photoMove(spec, selectIndex) : { x: 0, y: 0 }
+        const mv = targetKind === 'move' ? photoMove(spec, selectIndex)
+          : endState ? { x: endState.dx ?? 0, y: endState.dy ?? 0 } : { x: 0, y: 0 }
         const k = Math.max(0.05, layerScaleRef.current * cs.z)
         const tx = g.ax + mv.x / 100 * FRAME_W
         const ty = g.ay + mv.y / 100 * FRAME_H
-        const angle = g.rot + (targetKind === 'turn' ? photoTurnTo(spec, selectIndex) : 0)
+        const angle = g.rot + (targetKind === 'turn' ? photoTurnTo(spec, selectIndex) : (endState?.rot ?? 0))
         // A `zoom` ends at a SIZE, so its ghost is the same box grown about the point the
         // photo is aimed at — the box's centre moves by exactly the (1 − S)·d the render
         // moves the photo by, which is what makes the dashed box and the MP4 agree.
-        const zs = targetKind === 'zoom' ? photoZoomTo(spec, selectIndex) : 1
-        const [zfx, zfy] = targetKind === 'zoom' ? photoFocus(spec, selectIndex) : [FOCUS_DEFAULT, FOCUS_DEFAULT]
+        const zs = targetKind === 'zoom' ? photoZoomTo(spec, selectIndex) : endZoom
+        const [zfx, zfy] = targetKind === 'zoom' ? photoFocus(spec, selectIndex)
+          : endState ? photoFocus(spec, selectIndex) : [FOCUS_DEFAULT, FOCUS_DEFAULT]
         ghost.style.left = `${(tx + (zfx - FOCUS_DEFAULT) / 100 * g.wPx * (1 - zs)).toFixed(2)}px`
         ghost.style.top = `${(ty + (zfy - FOCUS_DEFAULT) / 100 * g.matH * (1 - zs)).toFixed(2)}px`
         ghost.style.width = `${(g.wPx * zs).toFixed(2)}px`
@@ -4973,6 +4980,18 @@ function CollageEditor({ item, isNew = false, stacked = false, livePatch, onSave
   /** A motion's own duration or target: how long it plays, where it ends up,
    *  what angle it turns to. 0 (or empty) drops the field, which is the default
    *  — the rest of the slide, and no travel of its own. */
+  /** The authored finish state, one number at a time. Written as the offset the render reads,
+   *  and removed — not zeroed — when the person clears the field, so the photo goes back to
+   *  wherever the arrangement was going to leave it. */
+  const setPhotoEndField = (index: number, field: 'endX' | 'endY' | 'endZoom' | 'endRotate', value: number | undefined) => forSelected(index, photo => setSpec({
+    photos: photosNow().map((p, i) => {
+      if (i !== photo) return p
+      const next: CollagePhoto = { ...p }
+      if (value === undefined || !Number.isFinite(value) || (value === 0 && field !== 'endZoom') || (value === 1 && field === 'endZoom')) delete next[field]
+      else (next as unknown as Record<string, unknown>)[field] = Math.round(value * 1000) / 1000
+      return next
+    }),
+  }))
   const setPhotoZoomField = (index: number, field: 'zoomTo' | 'fx' | 'fy', value: number | undefined) => forSelected(index, photo => setSpec({
     photos: photosNow().map((p, i) => {
       if (i !== photo) return p
@@ -5478,6 +5497,32 @@ function CollageEditor({ item, isNew = false, stacked = false, livePatch, onSave
               {hasFocus(spec, selectedPhoto) && <button type="button" className="btn soft tiny" title="Back to the centre, which is no fix point at all"
                 onClick={() => { setPhotoZoomField(selectedPhoto, 'fx', undefined); setPhotoZoomField(selectedPhoto, 'fy', undefined) }}><RotateCcw size={12} /> centre</button>}
             </span>}
+            {(() => {
+              // A2 — the photo's own finish state. Four offsets from wherever the cascade was
+              // going to leave it, carried there by the arrival's curve; a photo that never
+              // gets them ends up exactly where the arrangement says.
+              const at = photoEnd(spec, selectedPhoto) ?? {}
+              const rows = ([['endX', 'ends x', at.dx ?? 0, -60, 60, 1, '%'],
+                             ['endY', 'ends y', at.dy ?? 0, -60, 60, 1, '%'],
+                             ['endZoom', 'ends size', Math.round((at.zoom ?? 1) * 100), 30, 300, 5, '%'],
+                             ['endRotate', 'ends turned', at.rot ?? 0, -180, 180, 5, '°']] as const)
+              return <>
+                {rows.map(([key, label, value, lo, hi, step, unit]) => <label key={key} className="collage-lane-num"
+                  title={key === 'endZoom'
+                    ? 'How big it ends, as a share of the size it rests at. It grows to that on the way in, on the arrival’s own curve'
+                    : key === 'endRotate'
+                      ? 'How far it turns from its resting tilt by the time it has arrived, in degrees'
+                      : `Where it ends up, as an offset from the spot the arrangement gave it, in % of the frame. ${key === 'endX' ? 'Negative is left' : 'Negative is up'}`}>
+                  <span>{label}</span>
+                  <input type="number" min={lo} max={hi} step={step} value={value}
+                    aria-label={`${label} of photo ${selectedPhoto + 1}`}
+                    onChange={e => setPhotoEndField(selectedPhoto, key, e.target.value === '' ? undefined : Number(e.target.value) / (key === 'endZoom' ? 100 : 1))} />
+                  <b>{unit}</b>
+                </label>)}
+                {at && <button type="button" className="btn soft tiny" title="Let the arrangement choose the end again"
+                  onClick={() => { for (const [key] of rows) setPhotoEndField(selectedPhoto, key as 'endX', undefined) }}>generated</button>}
+              </>
+            })()}
             {photoMotion(spec, selectedPhoto).id === 'turn' && <label className="collage-lane-num" title="The angle it turns to, clockwise from its resting tilt. The dashed box on the preview shows the photo at that angle.">
               <span>end angle</span>
               <input type="number" min={-TURN_RANGE} max={TURN_RANGE} step={1}

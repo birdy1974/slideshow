@@ -824,6 +824,18 @@ export const MOTION_DURATION_MAX = 12
  *  target may rotate, in degrees. Both clamp, neither fold. */
 // How far a `zoom` motion may take the photo, and the fix point's own bounds. A
 // destination of 1.0 and an anchor at 50 mean "nothing chosen" and are never written.
+// How far an authored finish state may reach. A destination is an offset from the generated
+// one, so these are bounds on the offset, and 0 (a zoom of 1) means "nobody wrote anything".
+export const END_RANGE = 60
+export const END_ZOOM_MIN = 0.3
+export const END_ZOOM_MAX = 3
+export const END_ROT_MAX = 180
+export const END_FIELDS = [
+  ['endX', 'dx', -END_RANGE, END_RANGE, 0],
+  ['endY', 'dy', -END_RANGE, END_RANGE, 0],
+  ['endZoom', 'zoom', END_ZOOM_MIN, END_ZOOM_MAX, 1],
+  ['endRotate', 'rot', -END_ROT_MAX, END_ROT_MAX, 0],
+] as const
 export const ZOOM_RANGE_MIN = 0.4
 export const ZOOM_RANGE_MAX = 2.6
 export const FOCUS_DEFAULT = 50
@@ -980,6 +992,13 @@ export interface CollagePhoto extends CollagePhotoLook {
   /** The size a `zoom` motion ends at, 1 = the size it rests at. The authored half of a
    *  pan-and-zoom; `fx` / `fy` decide which point of the mat stays put while it grows. */
   zoomTo?: number
+  /** Where the photo is authored to end up, as an offset from where the cascade would have
+   *  left it: % of the frame, a multiplier of its resting size, degrees from its resting tilt.
+   *  The exception to the generator, and only for the end of the path — the start stays ours. */
+  endX?: number
+  endY?: number
+  endZoom?: number
+  endRotate?: number
   /** The fix point, percent of the mat. The point that does NOT move while the photo
    *  scales: zoom about a face and the face holds its place while the frame slides away
    *  from it. 50/50 — the centre, what every project means — is never written. */
@@ -2786,6 +2805,17 @@ export function photoState (spec: CollageSpec, i: number, t: number, leadIn = 0,
                        ((ENTRANCE_FADE as Record<string, number>)[exAnim] ?? 0) / exSpd, exSpd,
                        exStart + exEnt * (1 - exQ), push)
   }
+  const end = photoEnd(spec, i)
+  if (end) {
+    // Carried to the place the person wrote on the arrival's own curve, so the curve picker
+    // and the two delays move it with everything else the arrival does — and so a photo that
+    // was sent somewhere still arrives the way it always did, only further.
+    const qe = entranceProgress(spec, i, ti, t0, ent)
+    st.dx += (end.dx ?? 0) * qe
+    st.dy += (end.dy ?? 0) * qe
+    if (end.zoom !== undefined) st.scale *= 1 + (end.zoom - 1) * qe
+    st.rot += (end.rot ?? 0) * qe
+  }
   if (photoKenBurns(spec, i)) {
     const land = t0 + ent
     const kb = clamp01((t - land) / Math.max(0.8, collageDuration(spec) * 0.7))
@@ -3219,6 +3249,22 @@ export function photoTurnTo (spec: CollageSpec, i: number): number {
 
 /** Degrees of sprite-canvas headroom photo i's motion needs — the turn a
  *  motion reaches at full amplitude, or for `turn` the photo's own target. */
+/** The photo's authored finish state, or undefined when nobody wrote one (twin of
+ *  `photo_end()`). Fields the person left alone are simply absent, so a caller reads them as
+ *  zeroes rather than having to know which of the four were typed in. */
+export function photoEnd (spec: CollageSpec, i: number): { dx?: number; dy?: number; zoom?: number; rot?: number } | undefined {
+  const photo = spec.photos?.[i] as unknown as Record<string, unknown> | undefined
+  if (!photo) return undefined
+  const out: Record<string, number> = {}
+  for (const [key, name, lo, hi, blank] of END_FIELDS) {
+    const raw = photo[key]
+    const v = typeof raw === 'number' && Number.isFinite(raw) ? raw : null
+    if (v === null || v === blank) continue
+    out[name] = Math.max(lo, Math.min(hi, v))
+  }
+  return Object.keys(out).length ? out : undefined
+}
+
 /** The scale a `zoom` motion ends at (twin of `photo_zoom_to()`). */
 export function photoZoomTo (spec: CollageSpec, i: number): number {
   const raw = photoField(spec, i, 'zoomTo')
@@ -3397,6 +3443,10 @@ export function normalizeCollage (raw: unknown): CollageSpec | undefined {
       // written at all, so an untouched slide normalises to the fields it always had.
       ...(cleanCurve(p.curve) ? { curve: cleanCurve(p.curve) } : {}),
       ...(secondsOf(p.moveIn) > 0 ? { moveIn: Math.round(secondsOf(p.moveIn) * 1000) / 1000 } : {}),
+      ...(num(p.endX) !== undefined && p.endX !== 0 ? { endX: Math.max(-END_RANGE, Math.min(END_RANGE, num(p.endX)!)) } : {}),
+      ...(num(p.endY) !== undefined && p.endY !== 0 ? { endY: Math.max(-END_RANGE, Math.min(END_RANGE, num(p.endY)!)) } : {}),
+      ...(num(p.endZoom) !== undefined && p.endZoom !== 1 && p.endZoom !== 0 ? { endZoom: Math.max(END_ZOOM_MIN, Math.min(END_ZOOM_MAX, num(p.endZoom)!)) } : {}),
+      ...(num(p.endRotate) !== undefined && p.endRotate !== 0 ? { endRotate: Math.max(-END_ROT_MAX, Math.min(END_ROT_MAX, num(p.endRotate)!)) } : {}),
       ...(typeof p.zoomTo === 'number' && Number.isFinite(p.zoomTo) && p.zoomTo !== 1 && p.zoomTo !== 0
         ? { zoomTo: Math.round(Math.max(ZOOM_RANGE_MIN, Math.min(ZOOM_RANGE_MAX, p.zoomTo)) * 1000) / 1000 } : {}),
       ...(typeof p.fx === 'number' && Number.isFinite(p.fx) && p.fx !== FOCUS_DEFAULT

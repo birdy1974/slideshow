@@ -28,7 +28,8 @@ import {
   exitFlyLength, exitSpeed, hash01, photoAnim, photoDelay, photoFrame, photoHidden,
   cleanCaption, photoCaption, photoLand, photoLeave, photoLocked, photoMirror, photoOpacity, photoSwitchState, photoTilt,
   photoUntil, photoWindow, photoCurve, moveSpan, entranceClock,
-  photoZoomTo, photoFocus, hasFocus, ZOOM_RANGE_MIN, ZOOM_RANGE_MAX,
+  photoZoomTo, photoFocus, hasFocus, photoEnd, END_RANGE, END_ZOOM_MIN, END_ZOOM_MAX, END_ROT_MAX,
+  ZOOM_RANGE_MIN, ZOOM_RANGE_MAX,
   COLLAGE_CURVES, COLLAGE_CURVE_LABELS, MOVE_DELAY_MAX, type CollageCurve,
 } from './collageCore'
 import type { MediaItem } from './mediaItem'
@@ -345,6 +346,41 @@ export function CollageEditorV2({
                     const [fx, fy] = photoFocus(spec, lead)
                     if (to === 1 && fx === 50 && fy === 50) return 'no size picked · the motion picker’s “Zoom to…” uses this'
                     return `about ${Math.round(fx)}% across, ${Math.round(fy)}% down${to === 1 ? ' · nothing grows, so nothing moves' : ''}`
+                  })()}</span>
+                </div>
+
+                {/* A2 — the other keyframe. The cascade still picks where the photo lands and
+                    how it gets there; these four numbers move the *end* of that path, as an
+                    offset, so a re-roll or a Free drag keeps the destination with the photo. */}
+                <div className="cv2-row">
+                  <span className="cv2-lab">Ends at</span>
+                  {([['endX', 'x', 'How far right of the place the arrangement gave it the photo ends, in % of the frame width. Negative is left'],
+                     ['endY', 'y', 'The same, down the frame. Negative is up'],
+                     ['endZoom', 'size', 'How big it ends, as a share of the size it rests at — it grows to that on the way in, on the arrival’s own curve'],
+                     ['endRotate', 'turn', 'How far it turns from its resting tilt, in degrees, arriving on the same curve']] as const).map(([key, label, hint]) => {
+                    const at = photoEnd(spec, lead) ?? {}
+                    const raw = at[key === 'endX' ? 'dx' : key === 'endY' ? 'dy' : key === 'endZoom' ? 'zoom' : 'rot']
+                    const shown = key === 'endZoom' ? Math.round((raw ?? 1) * 100) : Math.round(raw ?? 0)
+                    return <label key={key} title={hint}><small>{label}</small>
+                      <input type="number" step={key === 'endZoom' ? 5 : 1}
+                             min={key === 'endX' || key === 'endY' ? -END_RANGE : key === 'endZoom' ? Math.round(END_ZOOM_MIN * 100) : -END_ROT_MAX}
+                             max={key === 'endX' || key === 'endY' ? END_RANGE : key === 'endZoom' ? Math.round(END_ZOOM_MAX * 100) : END_ROT_MAX}
+                             value={shown}
+                             onChange={event => setField(lead, key, event.target.value === ''
+                               ? undefined : Number(event.target.value) / (key === 'endZoom' ? 100 : 1))}/>
+                      <b>{key === 'endRotate' ? '°' : key === 'endZoom' ? '%' : '%'}</b>
+                    </label>
+                  })}
+                  {photoEnd(spec, lead) && <button type="button" className="cv2-unset" title="Let the generator choose the end again"
+                    onClick={() => { for (const key of ['endX', 'endY', 'endZoom', 'endRotate'] as const) setField(lead, key, undefined) }}><RotateCcw size={12}/> generated</button>}
+                  <span className="cv2-note">{(() => {
+                    const at = photoEnd(spec, lead)
+                    if (!at) return 'no destination written — the arrival ends where the arrangement put it'
+                    const bits = [at.dx ? `${at.dx > 0 ? '+' : ''}${Math.round(at.dx)}% across` : '',
+                      at.dy ? `${at.dy > 0 ? '+' : ''}${Math.round(at.dy)}% down` : '',
+                      at.zoom ? `${Math.round(at.zoom * 100)}% of its size` : '',
+                      at.rot ? `${Math.round(at.rot)}° turned` : ''].filter(Boolean)
+                    return `ends ${bits.join(', ')} from there · carried there by the curve above`
                   })()}</span>
                 </div>
 
