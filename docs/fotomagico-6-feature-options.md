@@ -478,3 +478,40 @@ red the show was built out of, or the test fails. A 39-mutant battery over the r
 half of the identity conjunction, the capped tail, the walk's budget and its honesty, the empty-file
 rule, every field the walk reads, and four ways a relink could write the wrong field) came back with
 39 killed.
+
+### A6 as built (this work)
+
+Named slides and chapters: the two things a long family show needs that this app did not have — a
+slide you can call something, and a finished MP4 you can skip through in any player.
+
+| Decision | What it means |
+| --- | --- |
+| `title` is a new field, not `name` | `name` holds the filename, and a lot of code resolves through it — the media check's relink rule, `source_path`, the lightbox caption. Reusing it for a display name would have made "Granma's 90th" a path the renderer tries to open. `title` overrides it in the storyline, the render log and the exported chapter, and falls back to the caption of a text frame, then the file's stem, then `Slide 4`. |
+| Both fields stay *unwritten* at the default | An empty name deletes `title` instead of storing `""`, and an unflagged slide stores nothing. A project nobody renamed saves, compiles and exports byte-for-byte what it did before A6, which is what the wiring test pins in source. |
+| Chapter times are the renderer's own list | `render()` already accumulated `starts` for the movie-audio delays; that loop was hoisted so the chapter marks and the audio are written from the *same* numbers, and a test asserts the timeline is accumulated exactly once in the whole module. A second derivation of the clock is a second thing that can be wrong — a chapter that lands 300 ms from its cut is worse than no chapter. |
+| A chapter must contain something | Flags at the end of the show are dropped, and so is any chapter shorter than 0.25 s. This is not tidiness: FFmpeg *accepts* a document with an empty chapter, quietly drops it, and lets the chapter before it grow to fill the gap — observed in a test against the real binary, which is the evidence the rule exists. |
+| Chapters tile the show | A chapter runs to the next chapter's start and the last one to the end of the film, so the lengths always add up to the duration. No gaps, because a gap is a piece of the show no chapter owns. |
+| One FFmpeg input, no re-encode | `chapters.txt` rides the final muxing pass that is already writing the file (`-c:v copy` stays a copy), and its input index is *counted*, not assumed — the soundtrack and every movie with original audio are ahead of it. With nothing flagged, no input and no `-map_metadata` appear at all. |
+| The repair pass keeps them | `render_job` rewrites a file through libx264 when it does not decode. That pass maps no metadata, so chapter survival is FFmpeg's default — tested rather than trusted, because when it stops being true the repair silently ships a chapterless film. |
+| The ticks are the same rule, in the browser | `src/chapters.ts` mirrors `backend/app/chapters.py` and the ruler's ticks are computed from the very `timelineModel` the ruler is laid out with, compared file by file through `chapters.mjs`. Browsers cannot read MP4 chapter atoms, so the editor's ticks are a claim about the export, and the twin is what makes it an honest one. |
+| Where a name shows | The storyline row (an inline field that looks like a label until you click it), the overview ruler (a bookmark on the segment that opens a chapter, with its span in the tooltip), the total line ("3 chapters · Includes media durations and transitions"), and the render log — where a named slide is announced by its name and keeps its number, because the number is still what locates a failing clip. |
+
+Verification: 36 tests (`backend/tests/test_chapters.py`). The rule: tiling, the two drop rules, the
+naming precedence as a table, `now playing` at the boundary, the ffmetadata document as exact text, a
+timeline shorter than the storyline. The file: a chaptered MP4 written with the renderer's own
+argument shape and read back out of FFmpeg's answer — titles, starts and ends — plus the observed
+behaviour of an empty chapter, plus the pixel claim: two colour slides, a chapter on the second, and
+the decoded frame at 6 s is green while the frame at 1 s is red, with the chapter start equal to the
+cut. The command: captured from a real `render()` call, proving no metadata input when nothing is
+flagged, one extra input plus `-map_metadata` when it is, the index correct with and without a
+soundtrack, and the times in the written file matching 3+1+4+2 = 10 s rather than any neighbouring
+arithmetic. Both engines: the same marks, atoms, counts and names over nine timelines. A 48-mutant battery over the rule (both drop rules, the collapse looking back at the
+wrong chapter, the tiling, the atom grid and its rounding, the document's shape, seven steps of the
+naming precedence, the exporter's guard and its counted index, the hoisted timeline, and thirteen
+TS-side mutants) came back with 48 killed.
+
+Also checked by hand against the running app, because a passing unit test is not a rendered film: a
+three-photo project saved through `POST /api/projects` (with `title` and `chapter` surviving the
+database round trip), rendered by the job queue to 7.00 s, answers `ffmpeg -i` with *Opening 0–5s* and
+*The end 5–7s* — the additive timeline, named by the person rather than by the file — and the decoded
+frames go red, green, blue across that boundary, so the atom sits on the cut.

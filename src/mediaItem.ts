@@ -11,6 +11,11 @@ export type MediaItem = {
   // can be *identified* again after the volume moves — name plus size plus time is FotoMagico's
   // relink rule, and it needs the memory. See backend/app/diagnostics.py `media_report`.
   bytes?: number; modified?: number;
+  // A6 (backend/app/chapters.py ↔ src/chapters.ts): what a slide is called, and whether it opens a
+  // chapter. `title` overrides the filename in the storyline, the render log and the exported chapter
+  // list; `chapter` puts a chapter atom at this slide's start time. Both absent by default — a show
+  // nobody names saves, renders and exports exactly as it did before.
+  title?: string; chapter?: boolean;
   // Photo collage (docs/multi-photo-collage-effects-options.md, Phase 1): a
   // title-style frame carrying up to 12 library photos, laid out and
   // choreographed by src/collageCore.ts — the twin of backend/app/collage.py
