@@ -2287,6 +2287,26 @@ html.modal-open,html.modal-open body{overflow:hidden}
 .cv2-stage{display:flex;flex-direction:column;gap:10px;min-width:0}
 .cv2-stage .collage-stage,.cv2-stage .frame-stage{border-radius:11px;overflow:hidden;box-shadow:0 8px 26px #1a1c1722}
 .cv2-strip{display:flex;gap:6px;overflow-x:auto;padding:2px 0 6px}
+/* A4 — the Match card. Both popups mount the same component, so the palette is carried by the
+   host: the shipped popup is dark, the V2 panel is light, and only the colours differ. */
+.collage-match{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;padding:8px;margin-top:2px;
+  border:1px solid #343a30;border-radius:9px;background:#181b15}
+.collage-match-lab{font:800 8px Manrope;letter-spacing:1px;color:#8b907f;text-transform:uppercase}
+.collage-match label{display:flex;align-items:center;gap:5px;font:700 9px Manrope;color:#9aa293}
+.collage-match select{max-width:158px;font:600 11px Manrope;background:#fff;color:#2f352c;border:1px solid #c7cabf;border-radius:5px;padding:2px 4px}
+.collage-match-cards{display:flex;flex-wrap:wrap;gap:5px}
+.collage-match-cards button{height:25px;border:1px solid #494e45;border-radius:6px;background:#20231f;color:#c9cec2;
+  font:700 10px Manrope;padding:0 8px;display:inline-flex;align-items:center;gap:4px;cursor:pointer}
+.collage-match-cards button:hover:not(:disabled){border-color:#718f46;color:#e8f0d8}
+.collage-match-cards button:disabled{opacity:.4;cursor:not-allowed}
+.collage-match-note{flex:1 0 100%;line-height:1.45;font-size:9px;color:#8b907f}
+.collage-match-prev{display:inline-flex;align-items:center;gap:4px}
+.collage-match.cv2{background:#f5f6f1;border-color:#dfe2d9}
+.collage-match.cv2 .collage-match-lab{color:#8b8e86}
+.collage-match.cv2 label{color:#6c7065}
+.collage-match.cv2 .collage-match-cards button{background:#fff;border-color:var(--line);color:#5b5f56}
+.collage-match.cv2 .collage-match-cards button:hover:not(:disabled){border-color:#b9bfb0;color:#2f352c}
+.collage-match.cv2 .collage-match-note{color:#8b8e86}
 .cv2-chip{position:relative;flex:0 0 auto;width:70px;padding:4px 4px 3px;border:1px solid var(--line);border-radius:9px;background:#fff;text-align:center;cursor:grab;transition:border-color .12s,box-shadow .12s}
 .cv2-chip:hover{border-color:#b9bfb0}
 .cv2-chip img{display:block;width:100%;height:48px;object-fit:cover;border-radius:5px;background:#e9eae4}

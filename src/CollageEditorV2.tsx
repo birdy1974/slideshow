@@ -17,6 +17,7 @@ import { ChevronDown, Dice1, Dices, Eye, EyeOff, Frame, ImageIcon, Lock, Pencil,
 import { CollageSlideStage } from './App'
 import { FontPicker } from './FontPicker'
 import { CollageTimingBars } from './CollageTimingBars'
+import { CollageMatchPanel } from './CollageMatchPanel'
 import type { BarLane } from './CollageTimingBars'
 import { LANE_FPS, beginWrite, nextSelection, recordWrite } from './CollageLaneMath'
 import type { BurstSlot } from './CollageLaneMath'
@@ -57,6 +58,10 @@ export interface CollageEditorV2Props {
   fps?: number
   /** Which interface this popup is, so the head can offer the other one. */
   onSwitchEditor?: () => void
+  /** The slide before this one on the storyline, for "same transition as previous". Injected
+   *  as a getter because the popup must read the list at the moment of the click, not at the
+   *  moment it was opened. */
+  getPreviousItem?: () => Record<string, unknown> | null
 }
 
 const NO_TIMELINE: TimelinePicture[] = []
@@ -77,7 +82,7 @@ export function orderOf(photos: CollagePhoto[]): number[] {
 export function CollageEditorV2({
   item, isNew = false, stacked = false, livePatch, onSave, onClose, onPickPhotos, onPickBackground,
   onOpenCaption, onReplacePhoto, onEditPhoto, onEditBackground, timeline = NO_TIMELINE, photoUrl,
-  fps = LANE_FPS, onSwitchEditor,
+  fps = LANE_FPS, onSwitchEditor, getPreviousItem,
 }: CollageEditorV2Props) {
   // The write-ahead burst, shared with the old popup through `CollageLaneMath`: a group
   // edit walks the selection inside one handler, and each patch has to build on the last
@@ -155,6 +160,7 @@ export function CollageEditorV2({
     setSpec({ photos: photosNow().map((p, i) => ({ ...p, slot: order.indexOf(i) })) })
   }
   const [drag, setDrag] = useState<{ from: number; over: number | null } | null>(null)
+
 
   const solo = (index: number) => setSpec({ photos: photosNow().map((p, i) => ({ ...p, hidden: i !== index || undefined })) })
   const applyToAll = (key: keyof CollagePhoto) => {
@@ -507,6 +513,11 @@ export function CollageEditorV2({
                     {photoLocked(spec, lead) ? <Lock size={12}/> : <Unlock size={12}/>} lock</button>
                 </div>
 
+                {/* A4 — Match: one photo's authored decisions onto the others, and the slide's
+                    transition off the slide before it. The card is shared with the old popup. */}
+                <CollageMatchPanel className="cv2" spec={spec} lead={lead} selected={selected} resolveSpec={specNow}
+                                   onWrite={matched => setSpec({ photos: matched })}
+                                   getPreviousItem={getPreviousItem} onPatch={change => livePatch(change)} />
                 <div className="cv2-actions">
                   {onEditPhoto && <button type="button" className="btn ghost small" onClick={() => onEditPhoto(lead)}
                                           title="Open the picture editor for this photo"><Pencil size={12}/> Edit picture</button>}

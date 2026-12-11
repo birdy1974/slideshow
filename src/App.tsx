@@ -19,6 +19,7 @@ import { animHasDirection, animLabelOf, animSpeed, ANIM_FAMILIES, COLLAGE_GEOM_C
   captionFontFamily, captionLayout, COLLAGE_BG_FITS, photoCaption, type CollageCaption, type CollageBgFit, type CollageExit, type CollageFrameShape, type CollageLookAnim, type CollageMotion, type CollagePhoto, type CollageShape, type CollageSpec, type CollageStickers } from './collageCore'
 import { MovieEditor, movieIsTrimmed, movieKeptLabel } from './MovieEditor'
 import { CollageEditorV2 } from './CollageEditorV2'
+import { CollageMatchPanel } from './CollageMatchPanel'
 import { MovieBlurBackdrop, movieBackgroundOf, movieFrameStyle } from './movieFrame'
 import { FILMSTRIP_CELLS, captureFilmstrip, movieFilmstripUrl, moviePreviewUrl, serverMovieDuration } from './filmstrip'
 import { PictureLookDefs, PictureLookEditor } from './PictureLookEditor'
@@ -2908,7 +2909,7 @@ function App() {
       item={target} src={itemThumbUrl(target) || ''} defaults={{ fontFamily, fontSize: Number(fontSize) || 48, fontColor, bold: textBold, italic: textItalic, outline: textOutline }}
       onChange={change => patch(target.id, change)} onClose={() => setKaraokeItemId(null)}/> : null })()}
     {editingTextFrame !== null && media.find(x=>x.id===editingTextFrame) && <TextEditor mode="frame" item={media.find(x=>x.id===editingTextFrame)!} isNew={editingTextFrame===pendingTextFrame} stacked={storyPreviewId !== null} livePatch={change=>patch(editingTextFrame,change)} onSave={()=>closeTextFrameEditor(true)} onClose={()=>closeTextFrameEditor(false)} onOpenGallery={()=>setShowTransitionGallery(true)} onPickBackground={()=>setTextBgPickerFor(editingTextFrame)} timeline={timelinePicturesForBrowser} onOpenKaraoke={() => setKaraokeItemId(editingTextFrame)}/>}
-    {editingCollageFrame !== null && collageEditorV2 && media.find(x=>x.id===editingCollageFrame) && <CollageEditorV2 item={media.find(x=>x.id===editingCollageFrame)!} isNew={editingCollageFrame===pendingCollageFrame} stacked={storyPreviewId !== null} livePatch={change=>patchCollageItem(editingCollageFrame,change)} onSave={()=>closeCollageEditor(true)} onClose={()=>closeCollageEditor(false)} onPickPhotos={()=>setCollagePickerFor(editingCollageFrame)} onPickBackground={()=>setBgPickerFor(editingCollageFrame)} timeline={timelinePicturesForBrowser} photoUrl={collagePhotoUrl} fps={Number(frameRate) || 30} onSwitchEditor={() => setCollageEditorV2(false)} onReplacePhoto={index => setReplacePickerFor({ id: editingCollageFrame, index })} onEditPhoto={index => setCollageLook({ id: editingCollageFrame, index, tab: 'filters' })} onEditBackground={() => setCollageLook({ id: editingCollageFrame, index: 'bg', tab: 'filters' })} onOpenCaption={() => {
+    {editingCollageFrame !== null && collageEditorV2 && media.find(x=>x.id===editingCollageFrame) && <CollageEditorV2 getPreviousItem={() => { const idx = media.findIndex(x => x.id === editingCollageFrame); return idx > 0 ? { ...media[idx - 1] } as unknown as Record<string, unknown> : null }} item={media.find(x=>x.id===editingCollageFrame)!} isNew={editingCollageFrame===pendingCollageFrame} stacked={storyPreviewId !== null} livePatch={change=>patchCollageItem(editingCollageFrame,change)} onSave={()=>closeCollageEditor(true)} onClose={()=>closeCollageEditor(false)} onPickPhotos={()=>setCollagePickerFor(editingCollageFrame)} onPickBackground={()=>setBgPickerFor(editingCollageFrame)} timeline={timelinePicturesForBrowser} photoUrl={collagePhotoUrl} fps={Number(frameRate) || 30} onSwitchEditor={() => setCollageEditorV2(false)} onReplacePhoto={index => setReplacePickerFor({ id: editingCollageFrame, index })} onEditPhoto={index => setCollageLook({ id: editingCollageFrame, index, tab: 'filters' })} onEditBackground={() => setCollageLook({ id: editingCollageFrame, index: 'bg', tab: 'filters' })} onOpenCaption={() => {
       // Same handover as the old popup: the caption editor takes the slide, and a
       // brand-new collage must survive it, so the pending flag is cleared rather than
       // routed through cancel.
@@ -2919,7 +2920,7 @@ function App() {
       setEditingCollageFrame(null)
       setEditingTextFrame(editingCollageFrame)
     }}/>}
-    {editingCollageFrame !== null && !collageEditorV2 && media.find(x=>x.id===editingCollageFrame) && <CollageEditor onSwitchEditor={() => setCollageEditorV2(true)} item={media.find(x=>x.id===editingCollageFrame)!} isNew={editingCollageFrame===pendingCollageFrame} stacked={storyPreviewId !== null} livePatch={change=>patchCollageItem(editingCollageFrame,change)} onSave={()=>closeCollageEditor(true)} onClose={()=>closeCollageEditor(false)} onPickPhotos={()=>setCollagePickerFor(editingCollageFrame)} onPickBackground={()=>setBgPickerFor(editingCollageFrame)} timeline={timelinePicturesForBrowser} onReplacePhoto={index => setReplacePickerFor({ id: editingCollageFrame, index })} onEditPhoto={index => setCollageLook({ id: editingCollageFrame, index, tab: 'filters' })} onEditBackground={() => setCollageLook({ id: editingCollageFrame, index: 'bg', tab: 'filters' })} onOpenCaption={() => {
+    {editingCollageFrame !== null && !collageEditorV2 && media.find(x=>x.id===editingCollageFrame) && <CollageEditor getPreviousItem={() => { const idx = media.findIndex(x => x.id === editingCollageFrame); return idx > 0 ? { ...media[idx - 1] } as unknown as Record<string, unknown> : null }} onSwitchEditor={() => setCollageEditorV2(true)} item={media.find(x=>x.id===editingCollageFrame)!} isNew={editingCollageFrame===pendingCollageFrame} stacked={storyPreviewId !== null} livePatch={change=>patchCollageItem(editingCollageFrame,change)} onSave={()=>closeCollageEditor(true)} onClose={()=>closeCollageEditor(false)} onPickPhotos={()=>setCollagePickerFor(editingCollageFrame)} onPickBackground={()=>setBgPickerFor(editingCollageFrame)} timeline={timelinePicturesForBrowser} onReplacePhoto={index => setReplacePickerFor({ id: editingCollageFrame, index })} onEditPhoto={index => setCollageLook({ id: editingCollageFrame, index, tab: 'filters' })} onEditBackground={() => setCollageLook({ id: editingCollageFrame, index: 'bg', tab: 'filters' })} onOpenCaption={() => {
       // Switching to the caption editor is not a cancel: a brand-new collage
       // must survive the handover (closeCollageEditor(false) deletes pending
       // ones), so clear the pending flag instead of routing through cancel.
@@ -4826,7 +4827,7 @@ function CollageGroupHead({ id, open, onToggle, note, children }: { id: string; 
   </div>
 }
 
-function CollageEditor({ item, isNew = false, stacked = false, livePatch, onSave, onClose, onPickPhotos, onPickBackground, onOpenCaption, onReplacePhoto, onEditPhoto, onEditBackground, audioTracks = [], holdStart = 0, audioLoop = true, timeline = [], onSwitchEditor }: {
+function CollageEditor({ item, isNew = false, stacked = false, livePatch, onSave, onClose, onPickPhotos, onPickBackground, getPreviousItem, onOpenCaption, onReplacePhoto, onEditPhoto, onEditBackground, audioTracks = [], holdStart = 0, audioLoop = true, timeline = [], onSwitchEditor }: {
   item: MediaItem
   isNew?: boolean
   stacked?: boolean
@@ -4846,6 +4847,10 @@ function CollageEditor({ item, isNew = false, stacked = false, livePatch, onSave
   audioLoop?: boolean
   /** Offer the other collage interface. Absent = no way across. */
   onSwitchEditor?: () => void
+  /** The slide before this one on the storyline, for the Match card's "same transition as
+   *  previous". A getter, so the popup reads the list at the moment of the click, not as it was
+   *  when the popup opened. */
+  getPreviousItem?: () => Record<string, unknown> | null
 }) {
   // The spec this popup edits. Usually the item's own; but while a burst of writes is
   // in flight — a group edit walks the selection photo by photo, a lane drag writes the
@@ -5550,7 +5555,15 @@ function CollageEditor({ item, isNew = false, stacked = false, livePatch, onSave
             <small className="collage-lanes-hint"><Sparkles size={11}/> {photoSelection.length > 1
               ? `These ${photoSelection.length} photos, together — the other ${Math.max(0, photos.length - photoSelection.length)} keep the collage's ${COLLAGE_ANIMS.find(a => a.id === spec.animation)?.label.toLowerCase() ?? 'drop'}.`
               : `Only photo ${selectedPhoto! + 1} — the rest keep the collage's ${COLLAGE_ANIMS.find(a => a.id === spec.animation)?.label.toLowerCase() ?? 'drop'}.`} Motion and look are stored on the photo, so the rendered MP4 does the same.</small>
-          </div></> : photos.length > 0 && <small className="collage-select-hint"><Info size={11}/> Click a photo on the preview to change its size{freeLayout ? ', or drag the knob above it to turn it' : ''}, and to give it its own entrance, motion and exit.</small>}
+          </div>
+          {/* A4 — Match: one photo's authored decisions, written onto the others, plus the slide's
+              transition off the slide before it. The card is the same component the V2 panel
+              mounts, so "copy geometry" means one thing in this app; it sits under the per-photo
+              rows because it is a copy of what those rows just set. */}
+          <CollageMatchPanel spec={spec} lead={selectedPhoto} selected={photoSelection} resolveSpec={specNow}
+                             onWrite={matched => setSpec({ photos: matched })}
+                             getPreviousItem={getPreviousItem} onPatch={change => livePatch(change)}/>
+          </> : photos.length > 0 && <small className="collage-select-hint"><Info size={11}/> Click a photo on the preview to change its size{freeLayout ? ', or drag the knob above it to turn it' : ''}, and to give it its own entrance, motion and exit.</small>}
         <div className="collage-strip">
           {photos.map((photo, i) => <div ref={el => { chipRefs.current[i] = el }} className={`collage-chip${dragOverChip === i ? ' over' : ''}${dragChip === i ? ' lifted' : ''}${photoSelection.includes(i) ? ' selected' : ''}${selectedPhoto === i && photoSelection.length > 1 ? ' lead' : ''}${hasPhotoLanes(photo) ? ' has-lanes' : ''}`} key={`${photo.path}-${i}`}
             draggable onDragStart={e => { e.dataTransfer.setData('text/plain', String(i)); e.dataTransfer.effectAllowed = 'move'; setDragChip(i) }} onDragEnd={() => { setDragChip(null); setDragOverChip(null); setDropAt(null) }}

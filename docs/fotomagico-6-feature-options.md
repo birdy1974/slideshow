@@ -355,3 +355,26 @@ arrangement that later moves the photo moves the destination with it. That is th
 keeping the cascade — FotoMagico's absolute stage coordinates would have meant materialising
 the generated start on first edit, which is the defect this app already carries for absolute
 times.
+
+### A4 as built (this work)
+
+Match / Copy — the pile-wide edits FotoMagico does with four stage commands, built on the
+`curve`/destination fields rather than beside them.
+
+| Decision | What it means |
+| --- | --- |
+| Paste, never link | `applyMatch` returns photos with fields copied and no bookkeeping. No `matchedTo`, no sync — a re-roll of the source cannot reach back into a photo someone has finished, which is the failure mode a "live" copy would give you. |
+| Five groups, plus everything | `look` (colour, filter, crop) · `geometry` (size, shape, spot, tilt, frame) · `timing` (delay, window, entrance, exit, curve, in/out ramps) · `motion` (motion, its amount and length, both destinations, the fix point, the end state, the animated look) · `effects` (depth, Ken Burns, sway, opacity, caption). "Same look, different timing" is an ordinary note; "everything identical" is not. |
+| A blank clears | The source's unauthored fields are *removed* from the targets — `if (source[key] === undefined) delete copy[key]` — so matching to a photo with no `endZoom` does not leave a zoom destination behind on the copy. |
+| Never copied | `path`, `name`, `slot`, `hidden`, `locked`, `flipH`, `flipV`: identity, order, and the flags the editor owns. A locked target is refused, and stays in the picker's scope so the button does not read "nothing to copy". |
+| The scope is separate from the copy | `matchScope(total, lead, selected, picked)` answers "from which photo, onto which photos": the photo the panel is about by default, the current multi-selection when there are two or more of them, never the source itself. It is a pure function because getting it wrong is the one mistake the feature can make that destroys work. |
+| No-op writes are avoided | The button counts come from `matchDifferences`, so a press always changes something, and untouched photos keep their object identity (the popup uses that to skip rebuilds mid-burst). |
+| Slide-wide half | `transitionOf(previous)` returns the five transition fields of the slide before this one — including the unauthored ones as `undefined`, so the patch clears them — and deliberately excludes `duration` and `name`. |
+| One card, two popups | `CollageMatchPanel.tsx` is mounted by the shipped popup and the V2 panel. The palette is carried by the host (`.collage-match` dark, `.collage-match.cv2` light), so "copy geometry" cannot come to mean two things. |
+
+Verification: 15 tests (`backend/tests/test_collage_match.py`), which run the real normalisers on
+both sides and compare the written photo field by field — a group that names a field
+`normalize_collage` drops copies nothing, and the test would say so. 17 mutants killed, covering
+every group's membership, the clear semantics, the lock, the scope (single selection vs group
+edit, out-of-range pick, source in its own targets) and the transition field list. The transition
+cases assert against the keys of the returned patch, not against the constant that produced it.
