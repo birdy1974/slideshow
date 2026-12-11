@@ -706,6 +706,17 @@ export type CollageExit = 'none' | 'sweep' | 'deal' | 'shuffle' | 'fade' | 'reve
 export type CollageMotion = 'none' | 'drift' | 'float' | 'orbit' | 'shake' | 'sway' | 'breathe' | 'pulse' | 'beat' | 'move' | 'turn' | 'spin'
 /** An animated look: the photo's colour changes over time, on top of whatever
  *  static filter it already has. */
+/** The six clocks an entrance can run on. `linear` is the identity and is never
+ *  written; the twins are `CURVES` in backend/app/collage.py. */
+export type CollageCurve = 'linear' | 'easeIn' | 'easeOut' | 'smooth' | 'back' | 'sineOut'
+export const COLLAGE_CURVES: CollageCurve[] = ['linear', 'easeIn', 'easeOut', 'smooth', 'back', 'sineOut']
+export const COLLAGE_CURVE_LABELS: Record<CollageCurve, string> = {
+  linear: 'Linear', easeIn: 'Ease in', easeOut: 'Ease out',
+  smooth: 'Ease in-out', back: 'Overshoot', sineOut: 'Sine out',
+}
+export const MOVE_DELAY_MAX = 6
+export const MIN_MOVE_FLY = 0.02
+
 export type CollageLookAnim = 'none' | 'toBw' | 'toColor' | 'flicker' | 'invert' | 'hueFlip'
 export type CollageCamera = 'none' | 'pan' | 'zoom' | 'telescope' | 'droste'
 export type CollageShape = '4:3' | 'square' | '3:4' | '16:9' | '9:16' | '3:2' | '2:3' | 'native'
@@ -960,6 +971,16 @@ export interface CollagePhoto extends CollagePhotoLook {
   /** An animated look: this photo's colour changes over time, on top of the
    *  static filter it already has. */
   lookAnim?: CollageLookAnim
+  /** Which clock the arrival runs on — the same move, sampled on a different
+   *  curve. It warps the progress every channel reads, so the offsets, the tilt,
+   *  the size ladder and a mask sweep cannot separate. Missing / `linear` = the
+   *  machine's own shape, which is what every project saved before this means. */
+  curve?: CollageCurve
+  /** Seconds of standing still at the front and the back of the arrival window.
+   *  Taken OUT of the window, never added to it: the slide's length is decided by
+   *  `until` and the transition handle, not by how someone eased a start. */
+  moveIn?: number
+  moveEnd?: number
 }
 
 export interface CollageSpec {
@@ -2021,6 +2042,69 @@ export function entranceFade (spec: CollageSpec, i: number): number {
 }
 
 // ---------------------------------------------------------------------------
+// The shape of an arrival: which curve it runs on, and where it stands still
+// ---------------------------------------------------------------------------
+// A curve does not choose a different move, it chooses a different clock for the
+// move the photo already has — so the warp is applied to the progress every
+// channel is read at, and the offsets, the rotation, the size ladder the render
+// samples and a reveal's sweep cannot drift apart. Twins of the same names in
+// backend/app/collage.py; tests/test_collage_motion_curve.py compares them.
+export function cleanCurve (raw: unknown): CollageCurve | undefined {
+  return COLLAGE_CURVES.includes(raw as CollageCurve) && raw !== 'linear' ? raw as CollageCurve : undefined
+}
+
+export function photoCurve (spec: CollageSpec, i: number): CollageCurve {
+  return cleanCurve(spec.photos[i]?.curve) ?? 'linear'
+}
+
+function secondsOf (raw: unknown): number {
+  const v = typeof raw === 'number' && Number.isFinite(raw) ? raw : 0
+  return Math.max(0, Math.min(MOVE_DELAY_MAX, v))
+}
+
+/** The dead seconds this photo spends standing still at each end of its arrival. */
+export function moveDelays (spec: CollageSpec, i: number): [number, number] {
+  const p = spec.photos[i]
+  return [secondsOf(p?.moveIn), secondsOf(p?.moveEnd)]
+}
+
+/** Where the fly actually happens, given the window: an offset and a length. The
+ *  delays are taken out of the window, never added to it, and a photo whose delays
+ *  eat it keeps `MIN_MOVE_FLY` so it still arrives. */
+export function moveSpan (spec: CollageSpec, i: number, ent: number): [number, number] {
+  const window = ent > 0 ? ent : 0
+  const [headIn, tailIn] = moveDelays(spec, i)
+  const budget = Math.max(0, window - MIN_MOVE_FLY)
+  const head = Math.min(headIn, budget)
+  const tail = Math.min(tailIn, budget - head)
+  return [head, Math.max(MIN_MOVE_FLY, window - head - tail)]
+}
+
+/** `q` on the clock named by `kind`. 0 at 0, 1 at 1, and `back` overshoots on the
+ *  way, which is the whole point of choosing it. */
+export function curveWarp (kind: CollageCurve, q: number): number {
+  if (kind === 'easeIn') return q * q
+  if (kind === 'easeOut') return q * (2 - q)
+  if (kind === 'smooth') return q * q * (3 - 2 * q)
+  if (kind === 'back') return 1 + 2.70158 * Math.pow(q - 1, 3) + 1.70158 * Math.pow(q - 1, 2)
+  if (kind === 'sineOut') return Math.sin(Math.PI / 2 * q)
+  return q
+}
+
+/** How far through its arrival photo i is at `ti`, on its own curve. The single
+ *  place both ends read an entrance's progress from. */
+export function entranceProgress (spec: CollageSpec, i: number, ti: number, t0: number, ent: number): number {
+  const [head, fly] = moveSpan(spec, i, ent)
+  return curveWarp(photoCurve(spec, i), clamp01((ti - t0 - head) / fly))
+}
+
+/** The offset a pendulum's clock starts at: `swing` shares the delays but its
+ *  motion is a physical clock, not a progress, so no curve warps it. */
+export function entranceClock (spec: CollageSpec, i: number, t0: number, ent: number): number {
+  return t0 + moveSpan(spec, i, ent)[0]
+}
+
+// ---------------------------------------------------------------------------
 // Exits - how the photos leave after the hold
 // ---------------------------------------------------------------------------
 
@@ -2564,62 +2648,62 @@ function entranceState (spec: CollageSpec, i: number, anim: string, t0: number, 
                         fade: number, spd: number, ti: number, push: number): PhotoState {
   let st: PhotoState
     if (anim === 'drop') {
-      const q = clamp01((ti - t0) / ent)
+      const q = entranceProgress(spec, i, ti, t0, ent)
       const settle = Math.pow(1 - q, 3)          // 1 → 0, outCubic
       st = { dx: 0, dy: -26 * settle, rot: -7 * settle, scale: 1 - DEPTH.scale * push, scaleX: 1, alpha: clamp01((ti - t0) / fade), dim: DEPTH.dim * push }
     } else if (anim === 'pop') {
-      const q = clamp01((ti - t0) / ent)
+      const q = entranceProgress(spec, i, ti, t0, ent)
       const back = 1 + 2.70158 * Math.pow(q - 1, 3) + 1.70158 * Math.pow(q - 1, 2)
       st = { dx: 0, dy: 0, rot: 0, scale: (0.55 + 0.45 * back) * (1 - DEPTH.scale * push), scaleX: 1, alpha: clamp01((ti - t0) / fade), dim: DEPTH.dim * push }
     } else if (anim === 'flip') {
       // A card flipping open around its vertical axis: edge-on (4 % width)
       // with an outBack overshoot, straightening as it settles.
-      const q = clamp01((ti - t0) / ent)
+      const q = entranceProgress(spec, i, ti, t0, ent)
       const back = 1 + 2.70158 * Math.pow(q - 1, 3) + 1.70158 * Math.pow(q - 1, 2)
       st = { dx: 0, dy: 0, rot: -4 * (1 - q), scale: 1 - DEPTH.scale * push, scaleX: Math.max(0.04, 0.04 + 0.96 * back), alpha: clamp01((ti - t0) / fade), dim: DEPTH.dim * push }
     } else if (anim === 'swing') {
       // The pendulum is the one entrance measured in raw seconds — its decay and
       // period are physical, not a curve over a window — so speed compresses the
       // clock it runs on rather than a divisor.
-      const tau = Math.max(0, ti - t0) * spd
+      const tau = Math.max(0, ti - entranceClock(spec, i, t0, ent)) * spd
       // Damped pendulum around the pin: 14° amplitude, ~1.6 s period, settles
       // in a few swings (the "pinned photo gallery" motion).
       const rot = 14 * Math.exp(-1.3 * tau) * Math.cos(2 * Math.PI * tau / 1.6)
       st = { dx: 0, dy: 0, rot, scale: 1, scaleX: 1, alpha: clamp01(tau / 0.15), dim: 0 }
     } else if (anim === 'fade') {
-      const q = clamp01((ti - t0) / ent)
+      const q = entranceProgress(spec, i, ti, t0, ent)
       st = { dx: 0, dy: 0, rot: 0, scale: 1, scaleX: 1, alpha: q * q * (3 - 2 * q), dim: 0 }
     } else if (anim === 'slide') {
-      const q = clamp01((ti - t0) / ent)
+      const q = entranceProgress(spec, i, ti, t0, ent)
       const settle = Math.pow(1 - q, 3)
       st = { dx: -28 * settle, dy: 0, rot: 0, scale: 1, scaleX: 1, alpha: clamp01((ti - t0) / fade), dim: 0 }
     } else if (anim === 'rise') {
-      const q = clamp01((ti - t0) / ent)
+      const q = entranceProgress(spec, i, ti, t0, ent)
       const settle = Math.pow(1 - q, 3)
       st = { dx: 0, dy: 22 * settle, rot: 0, scale: 1, scaleX: 1, alpha: clamp01((ti - t0) / fade), dim: 0 }
     } else if (anim === 'tumble') {
-      const q = clamp01((ti - t0) / ent)
+      const q = entranceProgress(spec, i, ti, t0, ent)
       const settle = Math.pow(1 - q, 3)
       st = { dx: 10 * settle, dy: -18 * settle, rot: 28 * settle, scale: 1 - 0.15 * settle, scaleX: 1, alpha: clamp01((ti - t0) / fade), dim: 0 }
     } else if (anim === 'zoom') {
-      const q = clamp01((ti - t0) / ent)
+      const q = entranceProgress(spec, i, ti, t0, ent)
       const back = 1 + 2.70158 * Math.pow(q - 1, 3) + 1.70158 * Math.pow(q - 1, 2)
       st = { dx: 0, dy: 0, rot: 0, scale: 0.2 + 0.8 * back, scaleX: 1, alpha: clamp01((ti - t0) / fade), dim: 0 }
     } else if (anim === 'fold') {
-      const q = clamp01((ti - t0) / ent)
+      const q = entranceProgress(spec, i, ti, t0, ent)
       const back = 1 + 2.70158 * Math.pow(q - 1, 3) + 1.70158 * Math.pow(q - 1, 2)
       st = { dx: 0, dy: 0, rot: 0, scale: 1, scaleX: Math.max(0.04, 0.04 + 0.96 * back), alpha: clamp01((ti - t0) / fade), dim: 0 }
     } else if (anim === 'glitch') {
-      const q = clamp01((ti - t0) / ent)
+      const q = entranceProgress(spec, i, ti, t0, ent)
       const j = (1 - q) * (1 - q)
       const seed = Math.trunc(Number(spec.seed)) || 1
       st = { dx: (hash01(seed, i, 61) - 0.5) * 10 * j, dy: (hash01(seed, i, 63) - 0.5) * 6 * j, rot: (hash01(seed, i, 65) - 0.5) * 8 * j, scale: 1, scaleX: 1 + (hash01(seed, i, 67) - 0.5) * 0.18 * j, alpha: clamp01((ti - t0) / fade), dim: 0.15 * j }
     } else if (anim === 'ink') {
-      const q = clamp01((ti - t0) / ent)
+      const q = entranceProgress(spec, i, ti, t0, ent)
       const blob = q * q * (3 - 2 * q)
       st = { dx: 0, dy: 0, rot: 0, scale: 0.35 + 0.65 * blob, scaleX: 1, alpha: blob, dim: 0 }
     } else if (anim === 'brush') {
-      const q = clamp01((ti - t0) / ent)
+      const q = entranceProgress(spec, i, ti, t0, ent)
       const settle = Math.pow(1 - q, 3)
       st = { dx: -36 * settle, dy: 0, rot: 0, scale: 1, scaleX: Math.max(0.12, 1 - 0.55 * settle), alpha: clamp01((ti - t0) / fade), dim: 0 }
     } else if (isCollageLookEntrance(anim)) {
@@ -2633,7 +2717,7 @@ function entranceState (spec: CollageSpec, i: number, anim: string, t0: number, 
       // The paper family, evaluated from one row of `COLLAGE_GEOM` rather than a
       // branch each: the render's twin turns the SAME row into FFmpeg expressions,
       // so a curve cannot mean one motion here and another one in the MP4.
-      const q = clamp01((ti - t0) / ent)
+      const q = entranceProgress(spec, i, ti, t0, ent)
       const row = COLLAGE_GEOM[anim]
       const v = (c: GeomCurve | undefined, base: number) => geomCurve(c, q, base)
       st = {
@@ -2646,7 +2730,7 @@ function entranceState (spec: CollageSpec, i: number, anim: string, t0: number, 
       // A mask reveal: the photo sits exactly where it will stay and is
       // *uncovered*. Everything about the shape lives in collageReveal.ts, which
       // the render reads too — this branch only says how far the sweep has got.
-      st = { dx: 0, dy: 0, rot: 0, scale: 1, scaleX: 1, alpha: 1, dim: 0, revealKind: anim, revealP: revealProgress(anim, clamp01((ti - t0) / ent)), revealDir: photoRevealDir(spec, i) }
+      st = { dx: 0, dy: 0, rot: 0, scale: 1, scaleX: 1, alpha: 1, dim: 0, revealKind: anim, revealP: revealProgress(anim, entranceProgress(spec, i, ti, t0, ent)), revealDir: photoRevealDir(spec, i) }
     } else {
       // none: the photos are simply part of the slide from the first frame,
       // incoming transition included.
@@ -3240,6 +3324,11 @@ export function normalizeCollage (raw: unknown): CollageSpec | undefined {
       ...(p.flipV === true ? { flipV: true } : {}),
       ...(p.hidden === true ? { hidden: true } : {}),
       ...(p.locked === true ? { locked: true } : {}),
+      // The arrival's clock. A curve nobody chose and two delays nobody typed are not
+      // written at all, so an untouched slide normalises to the fields it always had.
+      ...(cleanCurve(p.curve) ? { curve: cleanCurve(p.curve) } : {}),
+      ...(secondsOf(p.moveIn) > 0 ? { moveIn: Math.round(secondsOf(p.moveIn) * 1000) / 1000 } : {}),
+      ...(secondsOf(p.moveEnd) > 0 ? { moveEnd: Math.round(secondsOf(p.moveEnd) * 1000) / 1000 } : {}),
       // A photo's own answer to the three pile-wide effects. Explicit either way, so an
       // `undefined` here means "inherit" and must stay unwritten.
       ...(typeof p.depth === 'boolean' ? { depth: p.depth } : {}),

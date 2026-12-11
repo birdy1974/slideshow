@@ -27,7 +27,8 @@ import {
   baseDuration, collageDuration, collageShuffle, defaultDelay, entranceLength, exitChoice,
   exitFlyLength, exitSpeed, hash01, photoAnim, photoDelay, photoFrame, photoHidden,
   cleanCaption, photoCaption, photoLand, photoLeave, photoLocked, photoMirror, photoOpacity, photoSwitchState, photoTilt,
-  photoUntil, photoWindow,
+  photoUntil, photoWindow, photoCurve, moveSpan, entranceClock,
+  COLLAGE_CURVES, COLLAGE_CURVE_LABELS, MOVE_DELAY_MAX, type CollageCurve,
 } from './collageCore'
 import type { MediaItem } from './mediaItem'
 import type { TimelinePicture } from './timelinePhotos'
@@ -243,7 +244,8 @@ export function CollageEditorV2({
             </div>
             {/* --------------------------------- 3 · one timing row per photo, same order */}
             <CollageTimingBars spec={spec} duration={total} selected={selected} onSelected={setSelected}
-                               onChange={setLaneSeconds} fps={rate} order={shown}/>
+                               onChange={setLaneSeconds} fps={rate} order={shown}
+                               tail={Number(item.transitionTime) || 0}/>
           </div>
 
           {/* ------------------------------------------------- 4 · the picked photo */}
@@ -283,6 +285,28 @@ export function CollageEditorV2({
                            onChange={event => setField(lead, 'animSpeed', Number(event.target.value) === 1 ? undefined : Number(event.target.value))}/>
                     <b>{animSpeed(spec, lead).toFixed(2)}×</b></label>
                   <span className="cv2-note">{entranceLength(spec, lead).toFixed(2)}s of arriving · {photoDelay(spec, lead).toFixed(2)}s wait</span>
+                </div>
+
+                <div className="cv2-row">
+                  <span className="cv2-lab">Curve</span>
+                  <select value={photoCurve(spec, lead)}
+                          onChange={event => setField(lead, 'curve', event.target.value === 'linear' ? undefined : event.target.value as CollageCurve)}
+                          title="Which clock the arrival runs on. It does not pick another move — it samples this one faster at one end and slower at the other, and the same clock drives the offsets, the tilt, the size and a mask sweep.">
+                    {COLLAGE_CURVES.map(id => <option key={id} value={id}>{id === 'linear' ? 'the animation’s own' : COLLAGE_CURVE_LABELS[id]}</option>)}
+                  </select>
+                  <label title="Seconds the photo stands still after it appears, before it starts moving"><small>delay</small>
+                    <input type="number" min={0} max={MOVE_DELAY_MAX} step={String(1 / rate)} value={focus.moveIn ?? ''} placeholder="0"
+                           onChange={event => { const v = Number(event.target.value); setField(lead, 'moveIn', Number.isFinite(v) && v > 0 ? Math.round(Math.min(MOVE_DELAY_MAX, v) * 1000) / 1000 : undefined) }}/><b>s</b></label>
+                  <label title="Seconds it has already arrived by the end of its window — the move finishes early and holds"><small>settles</small>
+                    <input type="number" min={0} max={MOVE_DELAY_MAX} step={String(1 / rate)} value={focus.moveEnd ?? ''} placeholder="0"
+                           onChange={event => { const v = Number(event.target.value); setField(lead, 'moveEnd', Number.isFinite(v) && v > 0 ? Math.round(Math.min(MOVE_DELAY_MAX, v) * 1000) / 1000 : undefined) }}/><b>s</b></label>
+                  <span className="cv2-note">{(() => {
+                    const ent = entranceLength(spec, lead)
+                    const [head, fly] = moveSpan(spec, lead, ent)
+                    return fly < ent - 0.005
+                      ? `moves ${head.toFixed(2)}→${(head + fly).toFixed(2)}s of its ${ent.toFixed(2)}s window`
+                      : `${ent.toFixed(2)}s of moving · ${COLLAGE_CURVE_LABELS[photoCurve(spec, lead)].toLowerCase()}`
+                  })()}</span>
                 </div>
 
                 <div className="cv2-row">

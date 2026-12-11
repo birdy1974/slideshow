@@ -1395,6 +1395,145 @@ def entrance_fade(spec: dict[str, Any], i: int) -> float:
     return min(window, base * (window / own))
 
 
+# ---------------------------------------------------------------------------
+# The shape of an arrival: which curve it runs on, and where it stands still
+# ---------------------------------------------------------------------------
+# FotoMagico's "Animation Speed" graph and this are the same idea: the curve does
+# not choose a different move, it chooses a different *clock* for the move the
+# photo already has. That is why the warp is applied to the progress every channel
+# is read at rather than to each channel: the offsets, the rotation, the size
+# ladder the render samples and the mask sweep of a reveal all consume the same
+# `q`, so they cannot drift apart. `linear` is the identity, and it is what every
+# project saved before this field existed already means, so it is never written.
+CURVES = ("linear", "easeIn", "easeOut", "smooth", "back", "sineOut")
+CURVE_LABELS = {"linear": "Linear", "easeIn": "Ease in", "easeOut": "Ease out",
+                "smooth": "Ease in-out", "back": "Overshoot", "sineOut": "Sine out"}
+#: The two delays are seconds taken off the front and the back of the arrival
+#: window — the first and last control point of a dragged curve, said as numbers.
+MOVE_DELAY_MAX = 6.0
+#: A photo whose delays eat its whole window still has to arrive, so the fly is
+#: never smaller than this. The bar draws the same number the engine uses.
+MIN_MOVE_FLY = 0.02
+
+
+def clean_curve(raw: Any) -> str | None:
+    """A curve name worth storing, or None for "the machine decides"."""
+    return raw if raw in CURVES and raw != "linear" else None
+
+
+def photo_curve(spec: dict[str, Any], i: int) -> str:
+    """Which clock photo i's entrance runs on (twin of `photoCurve()`)."""
+    photos = spec.get("photos") or []
+    if 0 <= i < len(photos) and isinstance(photos[i], dict):
+        name = clean_curve(photos[i].get("curve"))
+        if name:
+            return name
+    return "linear"
+
+
+def move_delays(spec: dict[str, Any], i: int) -> tuple[float, float]:
+    """The dead seconds photo i spends standing still at each end of its arrival
+    (twin of `moveDelays()`). Junk, negative and missing all mean "no delay"."""
+    photos = spec.get("photos") or []
+    photo = photos[i] if 0 <= i < len(photos) and isinstance(photos[i], dict) else {}
+    out: list[float] = []
+    for key in ("moveIn", "moveEnd"):
+        raw = photo.get(key)
+        try:
+            v = float(raw) if raw is not None and not isinstance(raw, bool) else 0.0
+        except (TypeError, ValueError):
+            v = 0.0
+        out.append(max(0.0, min(MOVE_DELAY_MAX, v)) if math.isfinite(v) else 0.0)
+    return out[0], out[1]
+
+
+def move_span(spec: dict[str, Any], i: int, ent: float) -> tuple[float, float]:
+    """Where the fly of photo i actually happens, given its window: the offset
+    from the start and the length that is left (twin of `moveSpan()`).
+
+    The delays are taken out of the window, never added to it — a photo that
+    stands still is still finished arriving when the bar says it is, because the
+    slide's length is decided by `until` and the handle, and an editor that
+    stretched the show every time someone eased a start would be a bad editor.
+    """
+    window = ent if ent and ent > 0 else 0.0
+    head, tail = move_delays(spec, i)
+    budget = max(0.0, window - MIN_MOVE_FLY)
+    head = min(head, budget)
+    tail = min(tail, budget - head)
+    return head, max(MIN_MOVE_FLY, window - head - tail)
+
+
+def curve_warp(kind: str, q: float) -> float:
+    """`q` on the clock named by `kind`. Every one of them is 0 at 0 and 1 at 1;
+    `back` overshoots on the way, which is the whole point of choosing it.
+    `curve_warp_expr()` is the same list as FFmpeg text, and twin tests compare
+    the two by sampling them side by side."""
+    if kind == "easeIn":
+        return q * q
+    if kind == "easeOut":
+        return q * (2 - q)
+    if kind == "smooth":
+        return q * q * (3 - 2 * q)
+    if kind == "back":
+        return 1 + 2.70158 * (q - 1) ** 3 + 1.70158 * (q - 1) ** 2
+    if kind == "sineOut":
+        return math.sin(math.pi / 2 * q)
+    return q
+
+
+def curve_warp_expr(kind: str, q: str) -> str:
+    """The same warp, as an FFmpeg expression over the expression `q`."""
+    if kind == "easeIn":
+        return f"pow({q},2)"
+    if kind == "easeOut":
+        return f"({q})*(2-({q}))"
+    if kind == "smooth":
+        return f"({q})*({q})*(3-2*({q}))"
+    if kind == "back":
+        return f"1+2.70158*pow(({q})-1,3)+1.70158*pow(({q})-1,2)"
+    if kind == "sineOut":
+        return f"sin(({q})*PI/2)"
+    return q
+
+
+def entrance_progress(spec: dict[str, Any], i: int, ti: float, t0: float, ent: float) -> float:
+    """How far through its arrival photo i is at time `ti`, on its own curve
+    (twin of `entranceProgress()`). The single place both ends of the engine read
+    an entrance's progress from, so a delay or a curve moves the preview and the
+    MP4 together or not at all."""
+    head, fly = move_span(spec, i, ent)
+    q = _clamp01((ti - t0 - head) / fly)
+    return curve_warp(photo_curve(spec, i), q)
+
+
+def entrance_progress_expr(spec: dict[str, Any], i: int, t0: float, ent: float,
+                           raw: str | None = None) -> str:
+    """`entrance_progress()` as FFmpeg text (twin of `entranceProgressExpr()`).
+
+    `raw` is the *undelayed* arrival progress as an expression; a mirrored exit
+    passes the `min(arrival, mirror)` term so the delay and the curve are applied
+    to the same number the preview samples. With no curve and no delays this
+    returns `raw` untouched, which is what keeps every project written before this
+    field existed emitting exactly the bytes it used to.
+    """
+    p = raw or f"min(max((t-{_n(t0)})/{_n(ent or 0.001)},0),1)"
+    head, fly = move_span(spec, i, ent)
+    kind = photo_curve(spec, i)
+    if head <= 0.0 and kind == "linear":
+        return p
+    q = f"min(max(({p})*{_n(ent or 0.001)}-{_n(head)},0)/{_n(fly)},1)"
+    return curve_warp_expr(kind, q)
+
+
+def entrance_clock(spec: dict[str, Any], i: int, t0: float, ent: float) -> float:
+    """The offset a pendulum's clock starts at: the raw-seconds entrances (`swing`)
+    share the delays with everyone else, but their motion is a physical clock, not
+    a progress, so no curve is applied to it (twin of `entranceClock()`)."""
+    head, _fly = move_span(spec, i, ent)
+    return t0 + head
+
+
 LAYOUTS = ("stack", "grid", "scatter", "filmstrip", "fan", "masonry", "free", "template",
            "honeycomb", "zigzag", "arc", "photowall", "booth", "silhouette", "cube")
 # The mask reveals are animations too: one list, so a photo can be given a wipe
@@ -2361,61 +2500,61 @@ def _entrance_state(spec: dict[str, Any], i: int, anim: str, t0: float, ent: flo
     same way the render already did.
     """
     if anim == "drop":
-        q = _clamp01((ti - t0) / ent)
+        q = entrance_progress(spec, i, ti, t0, ent)
         settle = (1 - q) ** 3
         st = {"dx": 0.0, "dy": -26 * settle, "rot": -7 * settle, "scale": 1 - DEPTH["scale"] * push, "scaleX": 1.0, "alpha": _clamp01((ti - t0) / fade), "dim": DEPTH["dim"] * push}
     elif anim == "pop":
-        q = _clamp01((ti - t0) / ent)
+        q = entrance_progress(spec, i, ti, t0, ent)
         back = 1 + 2.70158 * (q - 1) ** 3 + 1.70158 * (q - 1) ** 2
         st = {"dx": 0.0, "dy": 0.0, "rot": 0.0, "scale": (0.55 + 0.45 * back) * (1 - DEPTH["scale"] * push), "scaleX": 1.0, "alpha": _clamp01((ti - t0) / fade), "dim": DEPTH["dim"] * push}
     elif anim == "flip":
         # A card flipping open around its vertical axis: edge-on (4% width)
         # with an outBack overshoot, straightening as it settles.
-        q = _clamp01((ti - t0) / ent)
+        q = entrance_progress(spec, i, ti, t0, ent)
         back = 1 + 2.70158 * (q - 1) ** 3 + 1.70158 * (q - 1) ** 2
         st = {"dx": 0.0, "dy": 0.0, "rot": -4 * (1 - q), "scale": 1 - DEPTH["scale"] * push, "scaleX": max(0.04, 0.04 + 0.96 * back), "alpha": _clamp01((ti - t0) / fade), "dim": DEPTH["dim"] * push}
     elif anim == "swing":
         # The pendulum is the one entrance measured in raw seconds, so speed
         # compresses the clock it runs on rather than a divisor.
-        tau = max(0.0, ti - t0) * spd
+        tau = max(0.0, ti - entrance_clock(spec, i, t0, ent)) * spd
         rot = 14 * math.exp(-1.3 * tau) * math.cos(2 * math.pi * tau / 1.6)
         st = {"dx": 0.0, "dy": 0.0, "rot": rot, "scale": 1.0, "scaleX": 1.0, "alpha": _clamp01(tau / 0.15), "dim": 0.0}
     elif anim == "fade":
-        q = _clamp01((ti - t0) / ent)
+        q = entrance_progress(spec, i, ti, t0, ent)
         st = {"dx": 0.0, "dy": 0.0, "rot": 0.0, "scale": 1.0, "scaleX": 1.0, "alpha": q * q * (3 - 2 * q), "dim": 0.0}
     elif anim == "slide":
-        q = _clamp01((ti - t0) / ent)
+        q = entrance_progress(spec, i, ti, t0, ent)
         settle = (1 - q) ** 3
         st = {"dx": -28 * settle, "dy": 0.0, "rot": 0.0, "scale": 1.0, "scaleX": 1.0, "alpha": _clamp01((ti - t0) / fade), "dim": 0.0}
     elif anim == "rise":
-        q = _clamp01((ti - t0) / ent)
+        q = entrance_progress(spec, i, ti, t0, ent)
         settle = (1 - q) ** 3
         st = {"dx": 0.0, "dy": 22 * settle, "rot": 0.0, "scale": 1.0, "scaleX": 1.0, "alpha": _clamp01((ti - t0) / fade), "dim": 0.0}
     elif anim == "tumble":
-        q = _clamp01((ti - t0) / ent)
+        q = entrance_progress(spec, i, ti, t0, ent)
         settle = (1 - q) ** 3
         st = {"dx": 10 * settle, "dy": -18 * settle, "rot": 28 * settle, "scale": 1 - 0.15 * settle, "scaleX": 1.0, "alpha": _clamp01((ti - t0) / fade), "dim": 0.0}
     elif anim == "zoom":
-        q = _clamp01((ti - t0) / ent)
+        q = entrance_progress(spec, i, ti, t0, ent)
         back = 1 + 2.70158 * (q - 1) ** 3 + 1.70158 * (q - 1) ** 2
         st = {"dx": 0.0, "dy": 0.0, "rot": 0.0, "scale": 0.2 + 0.8 * back, "scaleX": 1.0, "alpha": _clamp01((ti - t0) / fade), "dim": 0.0}
     elif anim == "fold":
-        q = _clamp01((ti - t0) / ent)
+        q = entrance_progress(spec, i, ti, t0, ent)
         back = 1 + 2.70158 * (q - 1) ** 3 + 1.70158 * (q - 1) ** 2
         st = {"dx": 0.0, "dy": 0.0, "rot": 0.0, "scale": 1.0, "scaleX": max(0.04, 0.04 + 0.96 * back), "alpha": _clamp01((ti - t0) / fade), "dim": 0.0}
     elif anim == "glitch":
-        q = _clamp01((ti - t0) / ent)
+        q = entrance_progress(spec, i, ti, t0, ent)
         j = (1 - q) * (1 - q)
         seed = int(spec.get("seed") or 1)
         st = {"dx": (hash01(seed, i, 61) - 0.5) * 10 * j, "dy": (hash01(seed, i, 63) - 0.5) * 6 * j,
               "rot": (hash01(seed, i, 65) - 0.5) * 8 * j, "scale": 1.0,
               "scaleX": 1 + (hash01(seed, i, 67) - 0.5) * 0.18 * j, "alpha": _clamp01((ti - t0) / fade), "dim": 0.15 * j}
     elif anim == "ink":
-        q = _clamp01((ti - t0) / ent)
+        q = entrance_progress(spec, i, ti, t0, ent)
         blob = q * q * (3 - 2 * q)
         st = {"dx": 0.0, "dy": 0.0, "rot": 0.0, "scale": 0.35 + 0.65 * blob, "scaleX": 1.0, "alpha": blob, "dim": 0.0}
     elif anim == "brush":
-        q = _clamp01((ti - t0) / ent)
+        q = entrance_progress(spec, i, ti, t0, ent)
         settle = (1 - q) ** 3
         st = {"dx": -36 * settle, "dy": 0.0, "rot": 0.0, "scale": 1.0, "scaleX": max(0.12, 1 - 0.55 * settle),
               "alpha": _clamp01((ti - t0) / fade), "dim": 0.0}
@@ -2428,7 +2567,7 @@ def _entrance_state(spec: dict[str, Any], i: int, anim: str, t0: float, ent: flo
               "alpha": _clamp01((ti - t0) / (fade or 0.001)), "dim": 0.0}
     elif anim in GEOM:
         row = GEOM[anim]
-        q = _clamp01((ti - t0) / (ent or 0.001))
+        q = entrance_progress(spec, i, ti, t0, ent)
         st = {"dx": _geom(row.get("dx"), q, 0.0), "dy": _geom(row.get("dy"), q, 0.0),
               "rot": _geom(row.get("rot"), q, 0.0),
               "scale": _geom(row.get("scale"), q, 1.0) * (1 - DEPTH["scale"] * push),
@@ -2439,7 +2578,7 @@ def _entrance_state(spec: dict[str, Any], i: int, anim: str, t0: float, ent: flo
         # transform field rests and `alpha` stays 1 — the mask is the opacity.
         # `revealP` is the eased progress both engines turn into a shape.
         st = {"dx": 0.0, "dy": 0.0, "rot": 0.0, "scale": 1.0, "scaleX": 1.0, "alpha": 1.0, "dim": 0.0,
-              "revealKind": anim, "revealP": reveal_progress(anim, _clamp01((ti - t0) / ent)),
+              "revealKind": anim, "revealP": reveal_progress(anim, entrance_progress(spec, i, ti, t0, ent)),
               "revealDir": float(photo_reveal_dir(spec, i))}
     else:
         st = {"dx": 0.0, "dy": 0.0, "rot": 0.0, "scale": 1.0, "scaleX": 1.0, "alpha": 1.0, "dim": 0.0}
@@ -3181,6 +3320,20 @@ def normalize_collage(item: dict[str, Any]) -> dict[str, Any] | None:
             if keep_zero and v == 0:
                 continue
             entry[key] = max(lo, min(hi, v))
+        # The arrival's clock. A curve nobody chose and two delays nobody typed are not
+        # written at all, so an untouched slide normalises to the fields it always had
+        # — which is what makes the byte-identity test in motion_curve mean something.
+        curve = clean_curve(p.get("curve"))
+        if curve:
+            entry["curve"] = curve
+        for key in ("moveIn", "moveEnd"):
+            raw_v = p.get(key)
+            try:
+                v = float(raw_v) if raw_v is not None and not isinstance(raw_v, bool) else None
+            except (TypeError, ValueError):
+                v = None
+            if v is not None and math.isfinite(v) and v > 0:
+                entry[key] = math.floor(max(0.0, min(MOVE_DELAY_MAX, v)) * 1000 + 0.5) / 1000
         photos.append(entry)
         if len(photos) >= MAX_COLLAGE_PHOTOS:
             break
@@ -3817,7 +3970,7 @@ def collage_graph(item: dict[str, Any], width: int, height: int, fps: float,
         # tighter pendulum and a shorter size ladder in the MP4 as well as in the
         # editor. The per-animation literals this replaces (0.55, 0.45, …) were
         # each the table's own number, so nothing about an unchanged slide moves.
-        q_ent = f"min(max((t-{_n(t0)})/{_n(ent or 0.001)},0),1)"
+        q_raw = f"min(max((t-{_n(t0)})/{_n(ent or 0.001)},0),1)"
         # Which arrival the departure reads backwards ("" for the four travel modes).
         ex_anim = exit_animation(spec, i)
         q_x = ""
@@ -3841,14 +3994,18 @@ def collage_graph(item: dict[str, Any], width: int, height: int, fps: float,
                 # parentheses belong here rather than in the templates: every arrival's
                 # emitted text, and every existing 'reverse' project's, stays byte-for-
                 # byte what it was.
-                q_x = "(%s)" % q_rev
+                # …and the photo's own curve and delays apply to that window too,
+                # because photo_state() samples the exit through the same helper
+                # with the exit's length. With neither, the text is unchanged.
+                q_x = entrance_progress_expr(spec, i, t0, fly, "(%s)" % q_rev)
             else:
                 # 'reverse' mirrors the photo's own curve, so one expression can serve
                 # both directions: before the exit the mirrored term is 1 and the
                 # arrival's own value wins, after it the arrival has settled at 1 and
                 # the mirror wins. `gt`, not `gte`, because that is the comparison
                 # photo_state() uses.
-                q_ent = f"min({q_ent},{q_rev})"
+                q_raw = f"min({q_raw},{q_rev})"
+        q_ent = entrance_progress_expr(spec, i, t0, ent, q_raw)
         q_drop = q_flip = q_slide = q_tumble = q_brush = q_glitch = q_ent
         extra_x = extra_y = extra_r = ""
         if anim == "slide":
@@ -3906,12 +4063,17 @@ def collage_graph(item: dict[str, Any], width: int, height: int, fps: float,
         elif anim == "swing":
             # the same compressed clock photo_state() uses
             # at speed 1 the clock is the clock: no factor to carry around
-            tau = (f"max(t-{_n(t0)},0)*{_n(anim_speed(spec, i))}"
-                   if anim_speed(spec, i) != 1.0 else f"max(t-{_n(t0)},0)")
+            head = move_span(spec, i, ent)[0]
+            tau = (f"max(t-{_n(t0 + head)},0)*{_n(anim_speed(spec, i))}"
+                   if anim_speed(spec, i) != 1.0 else f"max(t-{_n(t0 + head)},0)")
             if ex_mode == "reverse":
                 # the same clock, run back from where the swing settled
                 tau = (f"if(gt(t,{_n(te0)}),{_n(ent)}*(1-min(max((t-{_n(te0)})/{_n(fly or 0.001)},0),1)),"
                        f"{tau})")
+            if entrance_clock(spec, i, t0, ent) != t0:
+                # …and photo i's own delay, which the preview subtracts from the
+                # same clock before it multiplies by the speed
+                tau = f"max(({tau})-{_n(move_span(spec, i, ent)[0] * (anim_speed(spec, i) or 1.0))},0)"
             # Keep every component in degrees until the final conversion.
             # The old expression converted the 14° swing amplitude twice,
             # leaving only ~0.24° of motion in the rendered MP4 even though

@@ -1687,6 +1687,13 @@ main{max-width:1680px;margin:auto;padding:34px 36px 70px}.project-heading{displa
 .collage-bar-zone.arrive{left:0;background:linear-gradient(90deg,#ffffff3a,#ffffff08)}
 .collage-bar-zone.visible{background:transparent}
 .collage-bar-zone.depart{right:0;background:linear-gradient(270deg,#d9b35d55,#d9b35d08);border-left:1px dashed #ffffff44}
+/* The two dead seconds inside an arrival (CollageTimingBars `restZones`) and the outgoing
+   transition handle the join renders past the slide's own content. Both are stretches where
+   the picture does NOT move, so they are drawn as absence rather than as another phase. */
+.collage-bar-zone.rest{background:repeating-linear-gradient(45deg,#00000033,#00000033 2px,#00000011 2px,#00000011 5px)}
+.collage-bar-zone.rest.in{left:0;border-right:1px solid #ffffff33}
+.collage-bar-zone.rest.out{right:0;border-left:1px solid #ffffff33}
+.collage-bar-handle{position:absolute;top:0;bottom:0;background:linear-gradient(90deg,#8ea0b833,#8ea0b814);border-left:1px dashed #8ea0b866;pointer-events:none}
 .collage-bar-line{position:absolute;top:-2px;bottom:-2px;width:8px;margin-left:-4px;border:0;padding:0;border-radius:3px;background:#e8ecdf;box-shadow:0 0 0 1px #141a0c99;cursor:ew-resize;touch-action:none}
 .collage-bar-line:hover{background:#fff}
 .collage-bar-line.start{background:#eef1e8}

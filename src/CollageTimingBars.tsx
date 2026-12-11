@@ -17,7 +17,7 @@
 // owns the photo again.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CollageSpec } from './collageCore'
-import { entranceLength, exitChoice, exitFlyLength, exitMode, photoAt, photoLand, photoLeave, photoStart, photoUntil, photoWindow } from './collageCore'
+import { entranceLength, exitChoice, exitFlyLength, exitMode, moveSpan, photoAt, photoCurve, COLLAGE_CURVE_LABELS, photoLand, photoLeave, photoStart, photoUntil, photoWindow } from './collageCore'
 import { LANE_FPS, MIN_WINDOW, dragBoundary, nextSelection, pinBoundary, slideGroup, slideWindow } from './CollageLaneMath'
 import type { LaneEdge, LaneRect, LaneWindow } from './CollageLaneMath'
 
@@ -47,6 +47,11 @@ export interface CollageTimingBarsProps {
   /** Row order, as indices into `spec.photos`: the bar follows the strip above it, which
    *  is the order the photos arrive in. Defaults to index order. */
   order?: number[]
+  /** Seconds of outgoing transition handle that follow the slide's own content. The join
+   *  renders them (`collage_graph` derives them) and a crossfade dissolves inside them, so
+   *  a bar that stopped at the content end would hide the one stretch of the timeline where
+   *  a departure is *seen* rather than merely finished. Shaded, and a drag snaps to its edge. */
+  tail?: number
 }
 
 interface Held {
@@ -91,12 +96,31 @@ export function isFrozen (spec: CollageSpec, i: number): boolean {
  *  Clamped inside the bar, because a window authored past the end of the ruler still has to
  *  draw something rather than overflow the row. */
 function zones (win: LaneWindow, span: number) {
-  const at = (t: number) => Math.max(0, Math.min(100, (t / span) * 100))
-  const wide = (a: number, b: number) => Math.max(0, Math.min(100, ((b - a) / span) * 100))
+  // A zone is a child of the block, so its `left` and `width` are percentages of the
+  // *block*, not of the ruler: measured against `span` they were right only for a photo
+  // that filled the ruler, and a short window drew an arrival about half as long as the
+  // seconds said it was.
+  const block = Math.max(1e-6, win.gone - win.start)
+  const at = (t: number) => Math.max(0, Math.min(100, ((t - win.start) / block) * 100))
+  const wide = (a: number, b: number) => Math.max(0, Math.min(100, ((b - a) / block) * 100))
   return {
     arrive: { left: 0, width: wide(win.start, win.land) },
-    visible: { left: at(win.land) - at(win.start), width: wide(win.land, win.leave) },
-    depart: { left: at(win.leave) - at(win.start), width: wide(win.leave, win.gone) },
+    visible: { left: at(win.land), width: wide(win.land, win.leave) },
+    depart: { left: at(win.leave), width: wide(win.leave, win.gone) },
+  }
+}
+
+/** Where this photo stands still inside its own arrival — the two dead seconds the curve
+ *  row writes, in the same block-relative percentages `zones()` returns. */
+function restZones (spec: CollageSpec, i: number, win: LaneWindow, ent: number) {
+  const block = Math.max(1e-6, win.gone - win.start)
+  const [head, fly] = moveSpan(spec, i, ent)
+  const wide = (a: number, b: number) => Math.max(0, Math.min(100, ((b - a) / block) * 100))
+  const at = (t: number) => Math.max(0, Math.min(100, ((t - win.start) / block) * 100))
+  const rest = head + fly
+  return {
+    in: head > 0.004 ? { left: 0, width: wide(win.start, win.start + head) } : null,
+    out: rest < ent - 0.004 ? { left: at(win.start + rest), width: wide(win.start + rest, win.land) } : null,
   }
 }
 
@@ -118,9 +142,13 @@ function exitLabel (spec: CollageSpec, i: number): string {
   return `${named} out · ${fly.toFixed(2)}s fly`
 }
 
-export function CollageTimingBars({ spec, duration, selected, onSelected, onChange, fps = LANE_FPS, playhead, onSeek, order }: CollageTimingBarsProps) {
+export function CollageTimingBars({ spec, duration, selected, onSelected, onChange, fps = LANE_FPS, playhead, onSeek, order, tail }: CollageTimingBarsProps) {
   const photos = spec.photos ?? []
-  const span = Math.max(0.5, Number(duration) || 0.5)
+  const hold = Math.max(0.5, Number(duration) || 0.5)
+  const tailSec = Number.isFinite(tail) ? Math.max(0, Number(tail) || 0) : 0
+  // The handle is real timeline, so the ruler spans it. Without a tail the span is exactly
+  // what it always was, which is what every existing caller draws.
+  const span = hold + tailSec
   const rate = Number.isFinite(fps) && fps > 0 ? fps : LANE_FPS
   const rows = useMemo(() => {
     const list = (order ?? photos.map((_, i) => i)).filter(i => i >= 0 && i < photos.length)
@@ -240,6 +268,8 @@ export function CollageTimingBars({ spec, duration, selected, onSelected, onChan
           <em>photo</em>
         </span>
         <div className="collage-bar-track collage-bar-ruler-track">
+          {tailSec > 0 && <u className="collage-bar-handle" style={{ left: percent(hold), width: `${((span - hold) / span) * 100}%` }}
+                         title={`The outgoing transition handle — ${(span - hold).toFixed(2)}s of frames the next slide dissolves with. Nothing arrives or leaves in here; a departure that should be SEEN has to end past this line.`}/>}
           {ticks.map(t => <b key={t} style={{ left: percent(t) }}><s>{Math.round(t)}</s></b>)}
           {head !== null && <i className="collage-bar-playhead" style={{ left: head }}/>}
         </div>
@@ -272,11 +302,24 @@ export function CollageTimingBars({ spec, duration, selected, onSelected, onChan
               <span className="collage-bar-name">{photo.name || photo.path.split('/').pop() || 'photo'}</span>
             </span>
             <div className="collage-bar-track" onPointerDown={clickTrack(i)}>
+              {tailSec > 0 && <u className="collage-bar-handle" style={{ left: percent(hold), width: `${((span - hold) / span) * 100}%` }}/>}
               {ghost ? <u className="collage-bar-ghost" style={{ left: percent(ghost.start), width: `${Math.max(0.6, ((ghost.gone - ghost.start) / span) * 100)}%` }}
                         title={`The schedule would show it ${ghost.start.toFixed(2)}→${ghost.gone.toFixed(2)}s`}/> : null}
               <div className="collage-bar-block" style={{ left: percent(win.start), width: `${Math.max(0.6, ((win.gone - win.start) / span) * 100)}%` }}>
+                {(() => {
+                  // The delays are not a different move, they are the same move with dead
+                  // seconds at its ends — and a bar that hid them would show a photo
+                  // arriving during a stretch it is provably not travelling in.
+                  const rest = restZones(spec, i, win, ent)
+                  return <>
+                    {rest.in && <b className="collage-bar-zone rest in" style={{ left: `${rest.in.left}%`, width: `${rest.in.width}%` }}
+                        title={`Appears, and stands still for ${moveSpan(spec, i, ent)[0].toFixed(2)} s before it starts moving`}/>}
+                    {rest.out && <b className="collage-bar-zone rest out" style={{ left: `${rest.out.left}%`, width: `${rest.out.width}%` }}
+                        title={`Finished arriving ${(win.land - win.start - moveSpan(spec, i, ent)[0] - moveSpan(spec, i, ent)[1]).toFixed(2)} s early, and holds`}/>}
+                  </>
+                })()}
                 <b className="collage-bar-zone arrive" style={{ left: `${zone.arrive.left}%`, width: `${zone.arrive.width}%` }}
-                   title={`Arriving for ${ent.toFixed(2)} s`}/>
+                   title={`Arriving for ${ent.toFixed(2)} s · ${COLLAGE_CURVE_LABELS[photoCurve(spec, i)]}`}/>
                 <b className="collage-bar-zone visible" style={{ left: `${zone.visible.left}%`, width: `${zone.visible.width}%` }}
                    title={`On screen, still, for ${Math.max(0, win.leave - win.land).toFixed(2)} s`}/>
                 <b className="collage-bar-zone depart" style={{ left: `${zone.depart.left}%`, width: `${zone.depart.width}%` }}
