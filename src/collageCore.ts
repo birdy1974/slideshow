@@ -2327,6 +2327,21 @@ export const CAPTION_SIZE_MAX = 0.16
 export const CAPTION_TEXT_MAX = 120
 export const CAPTION_DEFAULTS = { size: 0.055, color: '#2f322c', style: 'plain', align: 'center' } as const
 
+/** The family a caption falls back to when neither it nor the slide names one — the same
+ *  string as `CAPTION_FONT_FALLBACK` in backend/app/collage.py. */
+export const CAPTION_FALLBACK_FONT = 'Montserrat'
+
+/** Which family a caption is drawn in: its own, the slide's, then the app's default. The
+ *  preview feeds this to `fontStack()` and the render to `caption_fontfile()` in the same
+ *  order, so the name the font picker shows is the name the MP4 opens a file for. */
+export function captionFontFamily (capFont?: string | null, itemFont?: string, defaultsFont?: string): string {
+  for (const candidate of [capFont, itemFont, defaultsFont, CAPTION_FALLBACK_FONT]) {
+    const name = typeof candidate === 'string' ? candidate.trim() : ''
+    if (name) return name
+  }
+  return CAPTION_FALLBACK_FONT
+}
+
 const HEX_COLOR = /^#([0-9a-fA-F]{6})$/
 
 /** A usable caption from whatever the editor sent, or null for "no caption". Mirrors

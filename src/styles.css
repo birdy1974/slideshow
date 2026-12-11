@@ -2331,3 +2331,20 @@ html.modal-open,html.modal-open body{overflow:hidden}
 .cv2-cap-text input:focus{outline:0;border-color:#a8c07f;background:#fff}
 .cv2-row input.cv2-font{width:78px;height:26px;border:1px solid var(--line);border-radius:6px;padding:0 6px;font-size:10px}
 .cv2-tog.off{background:#f0f1ec;border-color:#dcddd7;color:#8a8e84;box-shadow:inset 0 0 0 1px #eceee6}
+/* The caption's font row: the app's picker chip plus the way back to inheriting the
+   slide's own font. The picker's own popup is styled by .font-picker in the app's CSS —
+   this only sizes the chip into the panel's 9px label grid. */
+.cv2-cap-font{display:flex;align-items:center;gap:6px;flex:1;min-width:0}
+.cv2-cap-font .font-chip{height:26px;max-width:150px}
+.cv2-unset{height:26px;border:1px solid var(--line);border-radius:6px;background:#f7f8f4;color:#5f6359;font:700 9px Manrope;padding:0 7px;display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+.cv2-unset:hover{border-color:#b9bfb0;background:#fff}
+/* The work surface of the second interface is light while the modal frame around it is the
+   app's dark chrome (`.frame-editor` sets `color:#fff`). Every control inside `.cv2-cols`
+   therefore needs its ink named, or a native input would type white onto a white card —
+   which is why this is one scoped rule rather than a colour on each control. The font chip
+   is the app's dark popup variant by inheritance, so it is pinned back to light here too. */
+.collage-v2 .cv2-cols{color:#2b2e28}
+.collage-v2 .cv2-cols input,.collage-v2 .cv2-cols select,.collage-v2 .cv2-cols textarea{color:#2b2e28}
+.collage-v2 .cv2-cols .btn.ghost{color:#4a4e45;background:#f8f8f5}
+.collage-v2 .cv2-cols .font-chip{background:#fff;border-color:var(--line);color:#2c2f29}
+.collage-v2 .cv2-cols .font-chip .font-chip-name{color:#2c2f29}

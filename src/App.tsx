@@ -16,7 +16,7 @@ import type { EtaSample, JobKind, RenderRate } from './renderEstimate'
 import type { MediaItem } from './mediaItem'
 import { animHasDirection, animLabelOf, animSpeed, ANIM_FAMILIES, COLLAGE_GEOM_CHOICES,
   COLLAGE_LOOK_ENTRANCE_CHOICES, collageAnimRows, collageShuffle, COLLAGE_EXIT_ROWS, animHintOf, exitChoice, entranceLength, COLLAGE_REVEAL_CHOICES, COLLAGE_REVEAL_GEOM, isCollageReveal, revealMaskStyle, MAX_COLLAGE_PHOTOS, MOTION_AMOUNT_MAX, MOTION_AMOUNT_MIN, MOTION_DURATION_MAX, MOTION_DURATION_MIN, MOVE_RANGE, TURN_RANGE, COLLAGE_LOOK_ANIMS, COLLAGE_TARGET_MOTIONS, COLLAGE_TEMPLATES, bgBlurCssPx, bgFitStyle, cameraState, collageDuration, collageTemplate, defaultDelay, arrangementSlots, exitSpeed, exitTotal, frameBorderFrac, frameClipPath, freeDragCenter, freeFromDisplayed, matFilterCss, matHeight, normalizeCollage, photoDelay, photoFrame, photoShape, photoSize, photoStart, photoState, photoAnim, photoAspect, photoLookAnim, photoLookState, photoMatHeight, photoMotion, photoMove, photoTilt, photoTurnTo, pinAnchor, placements, pointerAngle, rotateDragTilt, rotateKnobLift, scaleAllPhotoSizes, selectionAfterMove, selectionAfterRemove, setPhotoRot, setPhotoSize, slideLocalBeats, type CollageAnim, type CollageAnimFamily, type CollageAnimation,
-  captionLayout, COLLAGE_BG_FITS, photoCaption, type CollageCaption, type CollageBgFit, type CollageExit, type CollageFrameShape, type CollageLookAnim, type CollageMotion, type CollagePhoto, type CollageShape, type CollageSpec, type CollageStickers } from './collageCore'
+  captionFontFamily, captionLayout, COLLAGE_BG_FITS, photoCaption, type CollageCaption, type CollageBgFit, type CollageExit, type CollageFrameShape, type CollageLookAnim, type CollageMotion, type CollagePhoto, type CollageShape, type CollageSpec, type CollageStickers } from './collageCore'
 import { MovieEditor, movieIsTrimmed, movieKeptLabel } from './MovieEditor'
 import { CollageEditorV2 } from './CollageEditorV2'
 import { MovieBlurBackdrop, movieBackgroundOf, movieFrameStyle } from './movieFrame'
@@ -3917,7 +3917,7 @@ function CollagePhotos({ item, clock, onMovePhoto, onRotatePhoto, onMoveTarget, 
               return <span className={`collage-caption${band ? ' band' : ''}${outline ? ' outline' : ''}`}
                            style={{ ...box, top: lay.y, fontSize: lay.size, lineHeight: 1, color: cap.color,
                                     maxWidth: g.wPx - 2 * lay.pad, display: band ? 'inline-block' : 'block',
-                                    fontFamily: fontStack(cap.font || (item as { fontFamily?: string }).fontFamily || 'Caveat'),
+                                    fontFamily: fontStack(captionFontFamily(cap.font, (item as { fontFamily?: string }).fontFamily)),
                                     textShadow: outline ? `0 0 ${Math.max(1, lay.size / 8)}px #fff, ${Math.max(1, lay.size / 12)}px 0 0 #fff, -${Math.max(1, lay.size / 12)}px 0 0 #fff, 0 -${Math.max(1, lay.size / 12)}px 0 #fff, 0 ${Math.max(1, lay.size / 12)}px 0 #fff` : undefined }}>
                 {cap.text}
               </span>

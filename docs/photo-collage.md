@@ -737,9 +737,19 @@ Three choices are deliberate:
   reopen. A photo with *no* caption writes nothing, which is what keeps an untouched pile
   byte-identical.
 - **No font, no caption.** `caption_fontfile()` resolves the caption's family, then the
-  slide's, then a family the app always ships, exactly as the renderer resolves a title. If
-  nothing in the fonts directory can be opened the `drawtext` is left out: a missing line
-  of text costs a caption, a bad path costs the render.
+  slide's, then `CAPTION_FONT_FALLBACK` (`Montserrat`, the project's default caption face).
+  Each step also tries the same family's bold / italic cut before giving up on it, and if
+  nothing in the fonts directory can be opened the `drawtext` is left out: a missing line of
+  text costs a caption, a bad path costs the render.
+
+The family is chosen with the app's own **`FontPicker`** — every bundled face drawn in itself,
+searchable, grouped — and not a text box, because a name typed by hand is a name the render
+may have no file for and a plain `<select>` cannot show what a handwriting font looks like.
+The chip displays `captionFontFamily(cap.font, item.fontFamily)` — the *result* of the chain,
+the same three steps `caption_fontfile()` walks — so the name the person reads is the name
+the MP4 opens, and a **slide's** button next to it writes the override away again.
+`CaptionFontTest` holds all of that, including the claim the picker itself makes: every family
+in `registry/fonts.json` resolves to a real file in the fonts directory.
 
 ### depth / Ken Burns / sway, per photo
 

@@ -25,8 +25,10 @@ import subprocess
 import unittest
 from pathlib import Path
 
+from app.font_registry import font_files, font_path
 from app.collage import (
     CAPTION_DEFAULTS,
+    CAPTION_FONT_FALLBACK,
     CAPTION_SIZE_MAX,
     CAPTION_SIZE_MIN,
     CAPTION_TEXT_MAX,
@@ -343,10 +345,6 @@ class CaptionRenderTest(unittest.TestCase):
         self.assertEqual(self._dark_pixels(blob, 39), [])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 def _run_node(cases: list[dict]) -> list:
     proc = subprocess.run(["node", "--experimental-strip-types", str(DRIVER)],
                           input=json.dumps({"cases": cases}), capture_output=True, text=True, timeout=120)
@@ -403,6 +401,51 @@ class CaptionTwinTest(unittest.TestCase):
         self.assertEqual(entry["caption"]["text"], spec["photos"][0]["caption"]["text"])
         self.assertIs(entry["switches"]["ownKenBurns"], False)
         self.assertEqual(spec["photos"][0]["kenBurns"], False)
+
+
+ROOT = Path(__file__).resolve().parents[2]
+V2 = (ROOT / "src" / "CollageEditorV2.tsx").read_text(encoding="utf-8")
+CORE = (ROOT / "src" / "collageCore.ts").read_text(encoding="utf-8")
+STAGE = (ROOT / "src" / "App.tsx").read_text(encoding="utf-8")
+BACK = (ROOT / "backend" / "app" / "collage.py").read_text(encoding="utf-8")
+
+
+class CaptionFontTest(unittest.TestCase):
+    """The caption's face is chosen with the app's own picker, and both engines then read the
+    same three-step chain. A name typed into a box is a name the render may have no file for,
+    and a chain that differs by one step is a preview showing one face and an MP4 another."""
+
+    def test_the_popup_uses_the_font_picker(self) -> None:
+        self.assertIn("import { FontPicker } from './FontPicker'", V2)
+        self.assertIn("<FontPicker value={captionFontFamily(cap.font", V2)
+        self.assertIn("onChange={family => setCaption(lead, { font: family })}", V2)
+        self.assertNotIn("cv2-font", V2)          # the free-text field it replaced is gone
+
+    def test_the_picker_can_be_taken_back_to_the_slides_own_font(self) -> None:
+        # Picking is an override. Inheriting has to be reachable from the same row, or a
+        # caption can never stop being the family it was given.
+        self.assertRegex(V2, r"cleanCaption\(focus\.caption\)\?\.font !== undefined")
+        self.assertIn("setCaption(lead, { font: undefined })", V2)
+
+    def test_both_engines_fall_back_to_the_same_family(self) -> None:
+        self.assertIn("export const CAPTION_FALLBACK_FONT = '" + CAPTION_FONT_FALLBACK + "'", CORE)
+        self.assertEqual(caption_fontfile({}, None, {}),
+                         str(Path(__file__).resolve().parents[2] / "public" / "fonts" / "Montserrat-Regular.ttf"))
+
+    def test_the_preview_walks_the_same_chain_as_the_render(self) -> None:
+        self.assertIn("for (const candidate of [capFont, itemFont, defaultsFont, CAPTION_FALLBACK_FONT])", CORE)
+        chain = re.search(r'for source in \(cap\.get\("font"\), (.*?), CAPTION_FONT_FALLBACK\)', BACK).group(1)  # type: ignore[union-attr]
+        self.assertIn('item.get("fontFamily")', chain)
+        self.assertIn("fontStack(captionFontFamily(cap.font,", STAGE)
+        self.assertNotIn("|| 'Caveat'", STAGE)
+
+    def test_every_family_the_picker_offers_resolves_to_a_real_file(self) -> None:
+        # The picker's promise is that what it shows can be drawn. A registry family with no
+        # TTF in the fonts directory would paint the caption in another face — or, without
+        # fontconfig, not at all.
+        fonts = Path(__file__).resolve().parents[2] / "public" / "fonts"
+        missing = [family for family in font_files() if font_path(family, False, False, fonts) is None]
+        self.assertEqual(missing, [], "families the picker offers but the render cannot open: " + repr(missing[:6]))
 
 
 if __name__ == "__main__":

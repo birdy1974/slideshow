@@ -13,8 +13,9 @@
 // `backend/app/collage.py`), snapped to a whole frame of the project's output rate — which
 // is what makes the bar's right edge the truth about where the MP4 ends.
 import { useMemo, useRef, useState } from 'react'
-import { ChevronDown, Dice1, Dices, Eye, EyeOff, Frame, ImageIcon, Lock, Pencil, Trash2, Unlock } from 'lucide-react'
+import { ChevronDown, Dice1, Dices, Eye, EyeOff, Frame, ImageIcon, Lock, Pencil, RotateCcw, Trash2, Unlock } from 'lucide-react'
 import { CollageSlideStage } from './App'
+import { FontPicker } from './FontPicker'
 import { CollageTimingBars } from './CollageTimingBars'
 import type { BarLane } from './CollageTimingBars'
 import { LANE_FPS, beginWrite, nextSelection, recordWrite } from './CollageLaneMath'
@@ -22,10 +23,10 @@ import type { BurstSlot } from './CollageLaneMath'
 import type { CollageAnimation, CollageBgFit, CollageCaption, CollageCaptionFull, CollageExit, CollageExitChoice, CollageFrame, CollageFrameShape, CollagePhoto, CollageSpec } from './collageCore'
 import {
   ANIM_FAMILIES, COLLAGE_ANIM_IDS_ALL, COLLAGE_BG_FITS, COLLAGE_EXIT_ROWS, COLLAGE_FRAME_SHAPES,
-  CAPTION_DEFAULTS, COLLAGE_LAYOUTS_ALL, COLLAGE_SHAPES, MAX_COLLAGE_PHOTOS, animLabelOf, animSpeed, arrangementSlots,
+  CAPTION_DEFAULTS, captionFontFamily, COLLAGE_LAYOUTS_ALL, COLLAGE_SHAPES, MAX_COLLAGE_PHOTOS, animLabelOf, animSpeed, arrangementSlots,
   baseDuration, collageDuration, collageShuffle, defaultDelay, entranceLength, exitChoice,
   exitFlyLength, exitSpeed, hash01, photoAnim, photoDelay, photoFrame, photoHidden,
-  photoCaption, photoLand, photoLeave, photoLocked, photoMirror, photoOpacity, photoSwitchState, photoTilt,
+  cleanCaption, photoCaption, photoLand, photoLeave, photoLocked, photoMirror, photoOpacity, photoSwitchState, photoTilt,
   photoUntil, photoWindow,
 } from './collageCore'
 import type { MediaItem } from './mediaItem'
@@ -357,9 +358,22 @@ export function CollageEditorV2({
                         <div className="cv2-cards">{(['left', 'center', 'right'] as const).map(align => (
                           <button type="button" key={align} className={(cap.align ?? 'center') === align ? 'on' : ''}
                                   onClick={() => setCaption(lead, { align })}>{align}</button>))}</div>
-                        <label title="The caption family. The MP4 draws it from the bundled file; the browser shows the closest it has."><small>font</small>
-                          <input type="text" className="cv2-font" placeholder="the slide's" value={cap.font ?? ''}
-                                 onChange={event => setCaption(lead, { font: event.target.value })}/></label>
+                        {/* The app's own font picker: 88 bundled families, each drawn in its
+                            own face, searchable and grouped. A text box could not show what a
+                            handwriting font looks like, and a name typed by hand is a name the
+                            render may not have a file for — the picker only offers families it
+                            can open. The chip shows the family that actually results from
+                            caption → slide → default, the same chain `caption_fontfile()`
+                            walks in the MP4, so the two engines name one face. */}
+                        <span className="cv2-lab">Font</span>
+                        <div className="cv2-cap-font">
+                          <FontPicker value={captionFontFamily(cap.font, (item as { fontFamily?: string }).fontFamily)}
+                                      onChange={family => setCaption(lead, { font: family })}
+                                      sample={cap.text}/>
+                          {cleanCaption(focus.caption)?.font !== undefined && <button type="button" className="cv2-unset"
+                                      title={`Use the slide's own font instead (${captionFontFamily(null, (item as { fontFamily?: string }).fontFamily)})`}
+                                      onClick={() => setCaption(lead, { font: undefined })}><RotateCcw size={12}/> slide's</button>}
+                        </div>
                       </div>
                       <div className="cv2-actions">
                         <button type="button" className="btn ghost small" onClick={() => setField(lead, 'caption', undefined)}>No caption</button>

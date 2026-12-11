@@ -1831,6 +1831,11 @@ CAPTION_SIZE_MIN = 0.02      # fraction of the mat's width
 CAPTION_SIZE_MAX = 0.16
 CAPTION_TEXT_MAX = 120
 CAPTION_DEFAULTS = {"size": 0.055, "color": "#2f322c", "style": "plain", "align": "center"}
+#: The family a caption falls back to when neither the caption nor the slide names one.
+#: Same string as `CAPTION_FALLBACK_FONT` in `src/collageCore.ts`, and it matters: the
+#: picker in the popup shows the family that results from the chain below, so the name the
+#: person reads is the name the MP4 opens a file for.
+CAPTION_FONT_FALLBACK = "Montserrat"
 CAPTION_STYLES = ("plain", "outline", "band")
 CAPTION_ALIGNS = ("left", "center", "right")
 _HEX_COLOR = re.compile(r"^#([0-9a-fA-F]{6})$")
@@ -1908,13 +1913,14 @@ def photo_caption(spec: dict[str, Any], i: int) -> dict[str, Any] | None:
 def caption_fontfile(item: dict[str, Any], settings: Any, cap: dict[str, Any]) -> str | None:
     """The TTF drawtext should open for a caption, or None when nothing resolves.
 
-    Prefers the caption's own family, then the slide's, then the app's default, and takes
-    the first that has a real file in the fonts directory — the same order the renderer
-    resolves a title in, and the reason the MP4 and the preview name the same family even
-    though only one of them can actually load the file.
+    The chain is the caption's own family, then the slide's, then `CAPTION_FONT_FALLBACK` —
+    `captionFontFamily()` in the core is the preview's copy of the same three steps, which is
+    what lets the popup show one name for both engines. Each step takes the first real file
+    in the fonts directory, bold or italic of the same family before giving up on it, so a
+    missing cut costs a style and not the line.
     """
     wanted: list[str] = []
-    for source in (cap.get("font"), item.get("fontFamily") if isinstance(item, dict) else None, "Open Sans"):
+    for source in (cap.get("font"), item.get("fontFamily") if isinstance(item, dict) else None, CAPTION_FONT_FALLBACK):
         if isinstance(source, str) and source.strip() and source not in wanted:
             wanted.append(source.strip())
     roots: list[Path] = []

@@ -19,7 +19,12 @@ for both items first give options before changing code
   **lock** (editor state: the save gates keep it, the render never reads it), a **caption** —
   one line painted on the sprite right after the mat is padded, so it arrives, dims, fades and
   is masked with its picture, and in the preview it is a child of the mat and needs no
-  per-frame code — and **depth / Ken Burns / sway** as tri-state per-photo switches (an
+  per-frame code. Its face is chosen with the app's own **font picker** rather than a text
+  box — every bundled family drawn in itself, searchable — and the chip shows the *result* of
+  the chain `caption → slide → default` that `caption_fontfile()` walks in the MP4, so the name
+  the person reads is the file the render opens; a **slide's** button writes the override away
+  again. `CaptionFontTest` holds the wiring and the claim the picker makes (every family in
+  `registry/fonts.json` resolves to a real file) — and **depth / Ken Burns / sway** as tri-state per-photo switches (an
   explicit `false` is kept, because it is an answer to the pile, not a default). The last
   change here is to the **transition handle**: the join hangs an outgoing handle off every
   slide for the xfade to dissolve with, and for a collage those frames were bare background —
