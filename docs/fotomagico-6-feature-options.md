@@ -378,3 +378,31 @@ both sides and compare the written photo field by field — a group that names a
 every group's membership, the clear semantics, the lock, the scope (single selection vs group
 edit, out-of-range pick, source in its own targets) and the transition field list. The transition
 cases assert against the keys of the returned patch, not against the constant that produced it.
+
+### A5 as built (this work)
+
+Split at the playhead — FotoMagico's `C`, halving a slide without changing the show.
+
+| Decision | What it means |
+| --- | --- |
+| The halves are written, not re-derived | Every photo keeps the window it already had: `planSplit` reads `photoWindow()` for each photo and writes those boundaries back as the authored `at` / `leave` / `until` the timing bars already store. Letting each half re-derive its schedule would move every photo, because photo *i* lands after the sum of the delays before it. |
+| Nothing new is stored | No new field, no render change: a split slide is an ordinary slide with its times spelled out. Both engines agree because they already had to read these three fields. |
+| The cut does not fall inside an animation | A photo arriving or departing at the requested moment takes the whole animation with it, and the cut moves to the nearest still boundary (`cleanCut`). Ties go to the earlier cut, so a photo on screen at the playhead stays in the first half. The app reports how far it moved. |
+| A carried photo is already landed | A photo that straddles the cut re-enters the second half with `anim: "none"`: its arrival belongs to the first half. Repeating it is a second pop; cutting it is a jump. Its departure, authored or derived, stays its own. |
+| A switched-off photo holds its slot | A hidden photo has no window and is copied to both halves untouched — dropping it would move its neighbours' cascade, which is the failure this whole feature is built to avoid. |
+| Deletions are deletions | A boundary that no longer describes a half is removed from the photo, not stored as `null`, so the project file keeps saying only what is true. |
+| The join is a cut | This app has no "cut" in its transition list, and the renderer floors every join at `MIN_TRANSITION_SECONDS`, so the second half gets that floor with the name unchanged — the shortest thing the pipeline can express. |
+| What refuses | A movie (its trims are the movie editor's business) and a word-timed caption (a cut would strand words between two slides) are not offered the command. |
+
+Reach: **Split here** on the scrub bar of both collage popups, where the playhead is the moment a
+person is looking at, and **Split in half** in the storyline's context menu.
+
+Verification: 19 tests (`backend/tests/test_collage_split.py`) — the pure rule on bare window
+numbers, the halves re-normalised and read back through `app.collage` (`photo_window`,
+`last_photo_gone`), both engines compared on the same pile, and a **rendered** check: the pile's
+redness per frame in the original against the two halves run back to end, which is the only
+assertion that would notice a split that is arithmetically tidy and visibly wrong. 18 mutants
+were tried; 17 were killed (membership at the boundary in both directions, the tie-break, the
+clamp, the shifted `leave`, the neutralised entrance, the hidden photo, null-vs-delete, the
+empty-half report). The survivor is equivalent: a photo whose `gone` is exactly the cut is kept by
+`gone >= cut`, and its authored window `until > at` then rejects it anyway.

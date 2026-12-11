@@ -16,10 +16,11 @@ import type { EtaSample, JobKind, RenderRate } from './renderEstimate'
 import type { MediaItem } from './mediaItem'
 import { animHasDirection, animLabelOf, animSpeed, ANIM_FAMILIES, COLLAGE_GEOM_CHOICES,
   COLLAGE_LOOK_ENTRANCE_CHOICES, collageAnimRows, collageShuffle, COLLAGE_EXIT_ROWS, animHintOf, exitChoice, entranceLength, COLLAGE_REVEAL_CHOICES, COLLAGE_REVEAL_GEOM, isCollageReveal, revealMaskStyle, MAX_COLLAGE_PHOTOS, MOTION_AMOUNT_MAX, MOTION_AMOUNT_MIN, MOTION_DURATION_MAX, MOTION_DURATION_MIN, MOVE_RANGE, TURN_RANGE, ZOOM_RANGE_MIN, ZOOM_RANGE_MAX, FOCUS_DEFAULT, COLLAGE_LOOK_ANIMS, COLLAGE_TARGET_MOTIONS, COLLAGE_SCALE_MOTIONS, COLLAGE_TEMPLATES, bgBlurCssPx, bgFitStyle, cameraState, collageDuration, collageTemplate, defaultDelay, arrangementSlots, exitSpeed, exitTotal, frameBorderFrac, frameClipPath, freeDragCenter, freeFromDisplayed, matFilterCss, matHeight, normalizeCollage, photoDelay, photoFrame, photoShape, photoSize, photoStart, photoState, photoAnim, photoAspect, photoLookAnim, photoLookState, photoMatHeight, photoMotion, photoMove, photoTilt, photoTurnTo, photoZoomTo, photoFocus, photoEnd, hasFocus, focusShift, pinAnchor, placements, pointerAngle, rotateDragTilt, rotateKnobLift, scaleAllPhotoSizes, selectionAfterMove, selectionAfterRemove, setPhotoRot, setPhotoSize, slideLocalBeats, type CollageAnim, type CollageAnimFamily, type CollageAnimation,
-  captionFontFamily, captionLayout, COLLAGE_BG_FITS, photoCaption, type CollageCaption, type CollageBgFit, type CollageExit, type CollageFrameShape, type CollageLookAnim, type CollageMotion, type CollagePhoto, type CollageShape, type CollageSpec, type CollageStickers } from './collageCore'
+  captionFontFamily, captionLayout, COLLAGE_BG_FITS, lastPhotoGone, photoCaption, photoHidden, photoWindow, type CollageCaption, type CollageBgFit, type CollageExit, type CollageFrameShape, type CollageLookAnim, type CollageMotion, type CollagePhoto, type CollageShape, type CollageSpec, type CollageStickers } from './collageCore'
 import { MovieEditor, movieIsTrimmed, movieKeptLabel } from './MovieEditor'
 import { CollageEditorV2 } from './CollageEditorV2'
 import { CollageMatchPanel } from './CollageMatchPanel'
+import { applySplitPlan, planSplit, SPLIT_MIN } from './slideSplit'
 import { MovieBlurBackdrop, movieBackgroundOf, movieFrameStyle } from './movieFrame'
 import { FILMSTRIP_CELLS, captureFilmstrip, movieFilmstripUrl, moviePreviewUrl, serverMovieDuration } from './filmstrip'
 import { PictureLookDefs, PictureLookEditor } from './PictureLookEditor'
@@ -2316,6 +2317,63 @@ function App() {
       return next
     })
   }
+  // A5 — split a slide at a moment. On a plain picture this is a duration edit; on a collage it
+  // is a re-timing, and the re-timing is `slideSplit`'s business (see that file): every photo's
+  // window is written down as the authored `at`/`leave`/`until` it already evaluated to, so the
+  // two halves add up to the show that was there instead of each re-deriving its own.
+  const splitItem = (id: number, at?: number) => {
+    const item = media.find(x => x.id === id)
+    if (!item) return
+    if (item.type === 'video') { notify('Splitting a movie is not on the menu yet — trim it in the movie editor instead'); return }
+    if (item.karaoke?.words?.length) { notify('A word-timed caption cannot be split: re-time it in the karaoke editor first'); return }
+    const spec = item.collage
+    const photos = spec?.photos ?? []
+    const total = Math.max(0.4, Number(item.duration) || 0, photos.length ? lastPhotoGone(spec as CollageSpec) : 0)
+    const round2 = (v: number) => Math.round(v * 100) / 100
+    let cut = round2(at ?? total / 2)
+    let moved = false
+    let halves: { left: CollagePhoto[]; right: CollagePhoto[] } | null = null
+    if (photos.length) {
+      const windows = photos.map((_p, i) => photoHidden(spec as CollageSpec, i) ? null : photoWindow(spec as CollageSpec, i))
+      const plan = planSplit(windows, total, cut)
+      if (plan.impossible) { notify('Nothing to split here — one half would be an empty slide'); return }
+      cut = plan.cut
+      moved = plan.moved
+      halves = applySplitPlan(photos, plan)
+    } else {
+      cut = Math.min(Math.max(cut, SPLIT_MIN), Math.max(SPLIT_MIN, total - SPLIT_MIN))
+    }
+    const leftWindow = (start: number, end: number) => [Math.min(start, cut), Math.min(Math.max(end, 0), cut)]
+    const rightWindow = (start: number, end: number) => [Math.max(0, start - cut), Math.max(0, end - cut)]
+    const [lStart, lEnd] = leftWindow(Number(item.textStart) || 0, Number(item.textEnd) || 0)
+    const [rStart, rEnd] = rightWindow(Number(item.textStart) || 0, Number(item.textEnd) || 0)
+    const half = (base: MediaItem, which: 'left' | 'right'): MediaItem => {
+      const taken = halves ? (which === 'left' ? halves.left : halves.right) : null
+      return {
+        ...base,
+        duration: round2(which === 'left' ? cut : total - cut),
+        textStart: round2(lStart), textEnd: round2(lEnd),
+        collage: taken && spec ? { ...spec, photos: taken } : base.collage,
+      }
+    }
+    const left = half(item, 'left')
+    // the join is a cut: this app has no "cut" in its transition list, and the render clamps every
+    // join to its own floor, so the floor IS a cut — the name is kept, the seconds are not
+    const right = { ...half(cloneItem(item, Date.now() + 1), 'right'),
+                    textStart: round2(rStart), textEnd: round2(rEnd),
+                    transitionTime: MIN_TRANSITION_SECONDS }
+    setMedia(items => {
+      const index = items.findIndex(x => x.id === id)
+      if (index < 0) return items
+      return [...items.slice(0, index), left, right, ...items.slice(index + 1)]
+    })
+    setSelectedIds([right.id])
+    notify(moved ? `Split at ${cut.toFixed(2)}s — the cut moved off an animation in the way`
+      : `Split at ${cut.toFixed(2)}s`)
+  }
+  /** Whether a slide can be halved at all: two pieces of at least a fifth of a second each. */
+  const canSplit = (item: MediaItem | undefined) => !!item && item.type !== 'video'
+    && !item.karaoke?.words?.length && (Number(item.duration) || 0) >= SPLIT_MIN * 2
   const copyItems = (ids: number[], mode: 'cut' | 'copy') => {
     const items = media.filter(x => ids.includes(x.id)).map(x => ({ ...x }))
     if (!items.length) return
@@ -2860,6 +2918,7 @@ function App() {
       clipboard={clipboard} onClose={() => setContextMenu(null)}
       onEdit={() => { const item = media.find(x => x.id === contextMenu.ids[0]); if (!item) return; if (item.type === 'title') openFrameEditor(item); else if (item.type === 'video') setEditingMovieId(item.id); else setEditingPictureText(item.id) }}
       onDuplicate={() => duplicateItems(contextMenu.ids)}
+      onSplit={at => { const id = contextMenu.ids[0]; setContextMenu(null); splitItem(id, at) }}
       onCut={() => copyItems(contextMenu.ids, 'cut')}
       onCopy={() => copyItems(contextMenu.ids, 'copy')}
       onPaste={pasteItems}
@@ -2909,7 +2968,7 @@ function App() {
       item={target} src={itemThumbUrl(target) || ''} defaults={{ fontFamily, fontSize: Number(fontSize) || 48, fontColor, bold: textBold, italic: textItalic, outline: textOutline }}
       onChange={change => patch(target.id, change)} onClose={() => setKaraokeItemId(null)}/> : null })()}
     {editingTextFrame !== null && media.find(x=>x.id===editingTextFrame) && <TextEditor mode="frame" item={media.find(x=>x.id===editingTextFrame)!} isNew={editingTextFrame===pendingTextFrame} stacked={storyPreviewId !== null} livePatch={change=>patch(editingTextFrame,change)} onSave={()=>closeTextFrameEditor(true)} onClose={()=>closeTextFrameEditor(false)} onOpenGallery={()=>setShowTransitionGallery(true)} onPickBackground={()=>setTextBgPickerFor(editingTextFrame)} timeline={timelinePicturesForBrowser} onOpenKaraoke={() => setKaraokeItemId(editingTextFrame)}/>}
-    {editingCollageFrame !== null && collageEditorV2 && media.find(x=>x.id===editingCollageFrame) && <CollageEditorV2 getPreviousItem={() => { const idx = media.findIndex(x => x.id === editingCollageFrame); return idx > 0 ? { ...media[idx - 1] } as unknown as Record<string, unknown> : null }} item={media.find(x=>x.id===editingCollageFrame)!} isNew={editingCollageFrame===pendingCollageFrame} stacked={storyPreviewId !== null} livePatch={change=>patchCollageItem(editingCollageFrame,change)} onSave={()=>closeCollageEditor(true)} onClose={()=>closeCollageEditor(false)} onPickPhotos={()=>setCollagePickerFor(editingCollageFrame)} onPickBackground={()=>setBgPickerFor(editingCollageFrame)} timeline={timelinePicturesForBrowser} photoUrl={collagePhotoUrl} fps={Number(frameRate) || 30} onSwitchEditor={() => setCollageEditorV2(false)} onReplacePhoto={index => setReplacePickerFor({ id: editingCollageFrame, index })} onEditPhoto={index => setCollageLook({ id: editingCollageFrame, index, tab: 'filters' })} onEditBackground={() => setCollageLook({ id: editingCollageFrame, index: 'bg', tab: 'filters' })} onOpenCaption={() => {
+    {editingCollageFrame !== null && collageEditorV2 && media.find(x=>x.id===editingCollageFrame) && <CollageEditorV2 getPreviousItem={() => { const idx = media.findIndex(x => x.id === editingCollageFrame); return idx > 0 ? { ...media[idx - 1] } as unknown as Record<string, unknown> : null }} item={media.find(x=>x.id===editingCollageFrame)!} isNew={editingCollageFrame===pendingCollageFrame} stacked={storyPreviewId !== null} livePatch={change=>patchCollageItem(editingCollageFrame,change)} onSave={()=>closeCollageEditor(true)} onClose={()=>closeCollageEditor(false)} onPickPhotos={()=>setCollagePickerFor(editingCollageFrame)} onPickBackground={()=>setBgPickerFor(editingCollageFrame)} timeline={timelinePicturesForBrowser} photoUrl={collagePhotoUrl} fps={Number(frameRate) || 30} onSplit={at => splitItem(editingCollageFrame, at)} onSwitchEditor={() => setCollageEditorV2(false)} onReplacePhoto={index => setReplacePickerFor({ id: editingCollageFrame, index })} onEditPhoto={index => setCollageLook({ id: editingCollageFrame, index, tab: 'filters' })} onEditBackground={() => setCollageLook({ id: editingCollageFrame, index: 'bg', tab: 'filters' })} onOpenCaption={() => {
       // Same handover as the old popup: the caption editor takes the slide, and a
       // brand-new collage must survive it, so the pending flag is cleared rather than
       // routed through cancel.
@@ -2920,7 +2979,7 @@ function App() {
       setEditingCollageFrame(null)
       setEditingTextFrame(editingCollageFrame)
     }}/>}
-    {editingCollageFrame !== null && !collageEditorV2 && media.find(x=>x.id===editingCollageFrame) && <CollageEditor getPreviousItem={() => { const idx = media.findIndex(x => x.id === editingCollageFrame); return idx > 0 ? { ...media[idx - 1] } as unknown as Record<string, unknown> : null }} onSwitchEditor={() => setCollageEditorV2(true)} item={media.find(x=>x.id===editingCollageFrame)!} isNew={editingCollageFrame===pendingCollageFrame} stacked={storyPreviewId !== null} livePatch={change=>patchCollageItem(editingCollageFrame,change)} onSave={()=>closeCollageEditor(true)} onClose={()=>closeCollageEditor(false)} onPickPhotos={()=>setCollagePickerFor(editingCollageFrame)} onPickBackground={()=>setBgPickerFor(editingCollageFrame)} timeline={timelinePicturesForBrowser} onReplacePhoto={index => setReplacePickerFor({ id: editingCollageFrame, index })} onEditPhoto={index => setCollageLook({ id: editingCollageFrame, index, tab: 'filters' })} onEditBackground={() => setCollageLook({ id: editingCollageFrame, index: 'bg', tab: 'filters' })} onOpenCaption={() => {
+    {editingCollageFrame !== null && !collageEditorV2 && media.find(x=>x.id===editingCollageFrame) && <CollageEditor getPreviousItem={() => { const idx = media.findIndex(x => x.id === editingCollageFrame); return idx > 0 ? { ...media[idx - 1] } as unknown as Record<string, unknown> : null }} onSplit={at => splitItem(editingCollageFrame, at)} onSwitchEditor={() => setCollageEditorV2(true)} item={media.find(x=>x.id===editingCollageFrame)!} isNew={editingCollageFrame===pendingCollageFrame} stacked={storyPreviewId !== null} livePatch={change=>patchCollageItem(editingCollageFrame,change)} onSave={()=>closeCollageEditor(true)} onClose={()=>closeCollageEditor(false)} onPickPhotos={()=>setCollagePickerFor(editingCollageFrame)} onPickBackground={()=>setBgPickerFor(editingCollageFrame)} timeline={timelinePicturesForBrowser} onReplacePhoto={index => setReplacePickerFor({ id: editingCollageFrame, index })} onEditPhoto={index => setCollageLook({ id: editingCollageFrame, index, tab: 'filters' })} onEditBackground={() => setCollageLook({ id: editingCollageFrame, index: 'bg', tab: 'filters' })} onOpenCaption={() => {
       // Switching to the caption editor is not a cancel: a brand-new collage
       // must survive the handover (closeCollageEditor(false) deletes pending
       // ones), so clear the pending flag instead of routing through cancel.
@@ -3121,11 +3180,11 @@ function PositionBadge({ index, count, onMove, className = '' }: { index: number
   return <input className={`position-input ${className}`} autoFocus type="number" min={1} max={count} value={text} aria-label="Move to position" title={`Enter a position 1–${count} and press Enter`} onChange={e => setText(e.target.value)} onFocus={e => e.target.select()} onBlur={commit} onClick={e => e.stopPropagation()} onPointerDown={e => e.stopPropagation()} draggable={false} onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); commit() } else if (e.key === 'Escape') { setText(String(index + 1)); setEditing(false) } }} />
 }
 
-function StoryContextMenu({ x, y, ids, media, clipboard, onClose, onEdit, onDuplicate, onCut, onCopy, onPaste, onDelete, onMoveTo, onSelectAll, onSelectNone, onAddMedia, onAddText, onAddCollage, onMakeCollage, onLook, onPreview }: {
+function StoryContextMenu({ x, y, ids, media, clipboard, onClose, onEdit, onDuplicate, onSplit, onCut, onCopy, onPaste, onDelete, onMoveTo, onSelectAll, onSelectNone, onAddMedia, onAddText, onAddCollage, onMakeCollage, onLook, onPreview }: {
   x: number; y: number; ids: number[]; media: MediaItem[]
   clipboard: { items: MediaItem[]; mode: 'cut' | 'copy' } | null
   onClose: () => void
-  onEdit: () => void; onDuplicate: () => void; onCut: () => void; onCopy: () => void; onPaste: () => void
+  onEdit: () => void; onDuplicate: () => void; onSplit: (at?: number) => void; onCut: () => void; onCopy: () => void; onPaste: () => void
   onDelete: () => void; onMoveTo: (pos: number) => void
   onSelectAll: () => void; onSelectNone: () => void
   onAddMedia: () => void; onAddText: () => void; onAddCollage: () => void; onMakeCollage: () => void
@@ -3135,6 +3194,11 @@ function StoryContextMenu({ x, y, ids, media, clipboard, onClose, onEdit, onDupl
   const [moveOpen, setMoveOpen] = useState(false)
   const [movePos, setMovePos] = useState(String((media.findIndex(m => m.id === ids[0]) + 1) || 1))
   const first = media.find(m => m.id === ids[0])
+  // A5 — a slide can be halved when both halves have something to show: a movie has its own trim
+  // editors, and a word-timed caption cannot be cut without stranding words, so neither is offered
+  const durFirst = Number(first?.duration) || 0
+  const canSplitFirst = !!first && first.type !== 'video' && !first.karaoke?.words?.length && durFirst >= 0.4
+  const halfFirst = Math.round(durFirst * 50) / 100
   const photoCount = media.filter(m => ids.includes(m.id) && m.type === 'image').length
   const canLook = !!first && first.type !== 'title'
   const layer = useLayer()
@@ -3152,6 +3216,9 @@ function StoryContextMenu({ x, y, ids, media, clipboard, onClose, onEdit, onDupl
   return <div ref={ref} className="story-context-menu" style={{ left, top, zIndex: layer }} role="menu" onMouseDown={e => e.stopPropagation()}>
     <Item label="Edit" hint={first?.type === 'title' ? (first.collage?.photos?.length ? 'collage' : 'text frame') : first?.type === 'video' ? 'trim movie' : 'caption'} onClick={onEdit} disabled={!first} />
     <Item label="Duplicate" hint={ids.length > 1 ? `${ids.length} items` : undefined} onClick={onDuplicate} />
+    {canSplitFirst && <Item label="Split in half"
+      hint={`≈${halfFirst.toFixed(1)}s + ${(durFirst - halfFirst).toFixed(1)}s${first?.collage?.photos?.length ? ' · cut moves off an animation' : ''}`}
+      onClick={() => onSplit()} />}
     <Item label="Cut" onClick={onCut} />
     <Item label="Copy" onClick={onCopy} />
     <Item label="Paste" hint={clipboard ? `${clipboard.items.length}` : undefined} onClick={onPaste} disabled={!clipboard?.items.length} />
@@ -4154,8 +4221,8 @@ function CollagePhotos({ item, clock, onMovePhoto, onRotatePhoto, onMoveTarget, 
  *  the new result shows in place — paused exactly where you were, playing on
  *  from there. The transport controls and the timeline bar below the editor
  *  preview are how you go back to the first photo on purpose. */
-export function CollageSlideStage({ item, defaults, playing = true, showPlaybackControls = false, onMovePhoto, onRotatePhoto, onMoveTarget, onTurnTarget, onFocusTarget, showMotionTarget, selectedIndex, selectedIndices, onSelectPhoto }: { item: MediaItem; defaults?: Partial<CaptionDefaults> | null; playing?: boolean; showPlaybackControls?: boolean; onMovePhoto?: (index: number, cx: number, cy: number) => void; onRotatePhoto?: (index: number, degrees: number) => void; onMoveTarget?: (index: number, x: number, y: number) => void; onTurnTarget?: (index: number, degrees: number) => void,
-  onFocusTarget?: (index: number, fx: number, fy: number) => void; showMotionTarget?: boolean; selectedIndex?: number | null; selectedIndices?: number[]; onSelectPhoto?: (index: number, additive: boolean) => void }) {
+export function CollageSlideStage({ item, defaults, playing = true, showPlaybackControls = false, onMovePhoto, onRotatePhoto, onMoveTarget, onTurnTarget, onFocusTarget, showMotionTarget, selectedIndex, selectedIndices, onSelectPhoto, onSplit }: { item: MediaItem; defaults?: Partial<CaptionDefaults> | null; playing?: boolean; showPlaybackControls?: boolean; onMovePhoto?: (index: number, cx: number, cy: number) => void; onRotatePhoto?: (index: number, degrees: number) => void; onMoveTarget?: (index: number, x: number, y: number) => void; onTurnTarget?: (index: number, degrees: number) => void,
+  onFocusTarget?: (index: number, fx: number, fy: number) => void; showMotionTarget?: boolean; selectedIndex?: number | null; selectedIndices?: number[]; onSelectPhoto?: (index: number, additive: boolean) => void; onSplit?: (at: number) => void }) {
   const [editorPlaying, setEditorPlaying] = useState(true)
   const [editorRate, setEditorRate] = useState(1)
   const clock = useMotionClock(
@@ -4200,13 +4267,14 @@ export function CollageSlideStage({ item, defaults, playing = true, showPlayback
       <button type="button" title={editorPlaying ? 'Pause the animation' : 'Play forward at normal speed'} aria-label={editorPlaying ? 'Pause animation' : 'Play animation'} disabled={!hasPhotos} onClick={togglePlayPause}>{editorPlaying ? <Pause size={12}/> : <Play size={12} fill="currentColor"/>}<span>{editorPlaying ? 'Pause' : 'Play'}</span></button>
       <button type="button" title="Fast-forward the animation at 2× speed" aria-label="Fast-forward animation at double speed" aria-pressed={editorRate > 1 && editorPlaying} className={editorRate > 1 && editorPlaying ? 'active' : ''} disabled={!hasPhotos} onClick={() => playAtRate(2)}><FastForward size={13}/><span>FF</span></button>
     </div>}
-    {showPlaybackControls && <CollageTimeline clock={clock} duration={Math.max(0.2, Number(item.duration) || 5)} onSeek={t => { setEditorPlaying(false); clock.seek(t) }} />}
+    {showPlaybackControls && <CollageTimeline clock={clock} duration={Math.max(0.2, Number(item.duration) || 5)} onSeek={t => { setEditorPlaying(false); clock.seek(t) }}
+                                                                onSplit={onSplit ? at => { setEditorPlaying(false); clock.seek(at); onSplit(at) } : undefined} />}
   </>
 }
 
 /** Timeline bar under the collage preview: drag (or click) to jump to any moment
  *  of the slide. Reads the same clock the preview draws from. */
-function CollageTimeline({ clock, duration, onSeek }: { clock: ReturnType<typeof useMotionClock>; duration: number; onSeek: (t: number) => void }) {
+function CollageTimeline({ clock, duration, onSeek, onSplit }: { clock: ReturnType<typeof useMotionClock>; duration: number; onSeek: (t: number) => void, onSplit?: (at: number) => void }) {
   const [t, setT] = useState(() => clock.now())
   useEffect(() => clock.subscribe(v => setT(v)), [clock])
   const total = Math.max(0.2, duration)
@@ -4214,6 +4282,11 @@ function CollageTimeline({ clock, duration, onSeek }: { clock: ReturnType<typeof
   return <div className="collage-timeline-bar" onPointerDown={e => e.stopPropagation()}>
     <input type="range" min={0} max={total} step={0.01} value={at} aria-label="Collage timeline" title="Jump to a moment of the slide" onChange={e => onSeek(Number(e.target.value))} />
     <span>{at.toFixed(1)}s / {total.toFixed(1)}s</span>
+    {/* A5 — the cut is made where the playhead is, which is the moment the person is looking at.
+        On a collage it does not have to land where they left it: a photo arriving or leaving there
+        takes the whole animation with it, and the app says so when the cut moved. */}
+    {onSplit && <button type="button" className="btn ghost small" title="Cut this slide in two at the playhead. Every photo keeps the timing it had, written down as its own, so the two halves play the same show."
+      onClick={() => onSplit(at)}>Split here</button>}
   </div>
 }
 
@@ -4827,7 +4900,7 @@ function CollageGroupHead({ id, open, onToggle, note, children }: { id: string; 
   </div>
 }
 
-function CollageEditor({ item, isNew = false, stacked = false, livePatch, onSave, onClose, onPickPhotos, onPickBackground, getPreviousItem, onOpenCaption, onReplacePhoto, onEditPhoto, onEditBackground, audioTracks = [], holdStart = 0, audioLoop = true, timeline = [], onSwitchEditor }: {
+function CollageEditor({ item, isNew = false, stacked = false, livePatch, onSave, onClose, onPickPhotos, onPickBackground, getPreviousItem, onSplit, onOpenCaption, onReplacePhoto, onEditPhoto, onEditBackground, audioTracks = [], holdStart = 0, audioLoop = true, timeline = [], onSwitchEditor }: {
   item: MediaItem
   isNew?: boolean
   stacked?: boolean
@@ -4851,6 +4924,8 @@ function CollageEditor({ item, isNew = false, stacked = false, livePatch, onSave
    *  previous". A getter, so the popup reads the list at the moment of the click, not as it was
    *  when the popup opened. */
   getPreviousItem?: () => Record<string, unknown> | null
+  /** Halve this slide at a moment of the playhead. Absent = the button is not offered. */
+  onSplit?: (at: number) => void
 }) {
   // The spec this popup edits. Usually the item's own; but while a burst of writes is
   // in flight — a group edit walks the selection photo by photo, a lane drag writes the
@@ -5349,7 +5424,7 @@ function CollageEditor({ item, isNew = false, stacked = false, livePatch, onSave
             placePhotoAt(dragChip, at.x, at.y)
             setDragChip(null); setDragOverChip(null); setDropAt(null)
           }}>
-          <CollageSlideStage item={item} showPlaybackControls onMovePhoto={freeLayout ? moveFreePhoto : undefined} onRotatePhoto={freeLayout ? rotateFreePhoto : undefined} onMoveTarget={movePhotoTarget} onTurnTarget={turnPhotoTarget} onFocusTarget={setPhotoFocus} showMotionTarget selectedIndex={selectedPhoto} selectedIndices={photoSelection} onSelectPhoto={(i, additive) => setPhotoSelection(nextSelection(photoSelection, i, additive ? 'toggle' : 'single', photos.length))} />
+          <CollageSlideStage item={item} showPlaybackControls onSplit={onSplit} onMovePhoto={freeLayout ? moveFreePhoto : undefined} onRotatePhoto={freeLayout ? rotateFreePhoto : undefined} onMoveTarget={movePhotoTarget} onTurnTarget={turnPhotoTarget} onFocusTarget={setPhotoFocus} showMotionTarget selectedIndex={selectedPhoto} selectedIndices={photoSelection} onSelectPhoto={(i, additive) => setPhotoSelection(nextSelection(photoSelection, i, additive ? 'toggle' : 'single', photos.length))} />
           {photos.length === 0 && <div className="collage-empty"><ImageIcon size={26}/><span>No photos yet — pick some from the library</span><button type="button" className="btn dark" onClick={onPickPhotos}><Plus size={14}/> Add photos…</button></div>}
           {dropAt && dragChip !== null && photos[dragChip] && shownPlacements[dragChip] && (() => {
             // Ghost of the mat at the drop point — the size and tilt it will

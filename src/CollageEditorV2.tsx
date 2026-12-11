@@ -62,6 +62,9 @@ export interface CollageEditorV2Props {
    *  as a getter because the popup must read the list at the moment of the click, not at the
    *  moment it was opened. */
   getPreviousItem?: () => Record<string, unknown> | null
+  /** Halve this slide at the playhead — the same operation the old popup offers, because the
+   *  cut is a property of the slide and not of the interface used to look at it. */
+  onSplit?: (at: number) => void
 }
 
 const NO_TIMELINE: TimelinePicture[] = []
@@ -82,7 +85,7 @@ export function orderOf(photos: CollagePhoto[]): number[] {
 export function CollageEditorV2({
   item, isNew = false, stacked = false, livePatch, onSave, onClose, onPickPhotos, onPickBackground,
   onOpenCaption, onReplacePhoto, onEditPhoto, onEditBackground, timeline = NO_TIMELINE, photoUrl,
-  fps = LANE_FPS, onSwitchEditor, getPreviousItem,
+  fps = LANE_FPS, onSwitchEditor, getPreviousItem, onSplit,
 }: CollageEditorV2Props) {
   // The write-ahead burst, shared with the old popup through `CollageLaneMath`: a group
   // edit walks the selection inside one handler, and each patch has to build on the last
@@ -214,7 +217,7 @@ export function CollageEditorV2({
         <div className="cv2-cols">
           {/* ------------------------------------------------------------ 1 · the picture */}
           <div className="cv2-stage">
-            <CollageSlideStage item={{ ...item, duration: total }} playing showPlaybackControls
+            <CollageSlideStage item={{ ...item, duration: total }} playing showPlaybackControls onSplit={onSplit}
                              onFocusTarget={(index, fx, fy) => {
                                setField(index, 'fx', Math.round(fx) === 50 ? undefined : Math.round(fx))
                                setField(index, 'fy', Math.round(fy) === 50 ? undefined : Math.round(fy))
