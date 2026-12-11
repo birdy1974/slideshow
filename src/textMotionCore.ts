@@ -557,7 +557,9 @@ export function compileStack (cap: Caption, layout: Layout, effects: Record<stri
       if (orgLevel === null || levelRank(L.unit) > levelRank(orgLevel)) orgLevel = L.unit
     }
   }
-  return { cap, layout, stack: resolved, gran, levels, units, anc: groupAnc, content, warnings, conflicts, base: rgb(cap.colour), orgLevel }
+  const ctx: Ctx = { cap, layout, stack: resolved, gran, levels, units, anc: groupAnc, content, warnings, conflicts, base: rgb(cap.colour), orgLevel }
+  rollWarnings(ctx)
+  return ctx
 }
 
 function inRange (L: ResolvedLayer, u: Unit) {
@@ -662,6 +664,57 @@ function pnum (L: ResolvedLayer, v: unknown, dflt: number): number {
   return n === null ? dflt : n
 }
 
+/** The text block's own size in pixels: (widest line, total height) — the `text` unit. */
+export function blockExtent (ctx: Ctx): [number, number] {
+  const whole = (ctx.layout.units.text ?? [])[0]
+  return whole ? [whole.w, whole.h] : [0, 0]
+}
+
+/** How far a roll travels, in em — the unit the x/y channels are written in: one frame extent
+ *  plus the block's own, so every line passes the frame. Twin of `rollSpan` in text_motion.py. */
+export function rollSpan (ctx: Ctx, axis: string): number {
+  const [w, h] = blockExtent(ctx)
+  const frame = axis === 'x' ? ctx.cap.frameW : ctx.cap.frameH
+  const extent = axis === 'x' ? w : h
+  return (frame + extent) / Math.max(1e-6, ctx.cap.em)
+}
+
+/** How fast scrolling text may go before it stops being readable, in em per second: about three
+ *  lines a second. Twin of `READ_EM_PER_S` in text_motion.py. */
+const READ_EM_PER_S = 4
+
+/** Fill versus Fit, said out loud. A roll with a speed needs `span / speed` seconds of window; a
+ *  roll that fits itself into the window instead has to invent a rate to pay for it. Either way the
+ *  engine cannot choose for the person, but it can say what the choice costs. */
+function rollWarnings (ctx: Ctx): void {
+  for (const L of ctx.stack) {
+    for (const track of Object.values((L.fx.tracks ?? {}) as Record<string, any>)) {
+      const r = track && typeof track === 'object' ? track.roll : null
+      if (!r || typeof r !== 'object') continue
+      const speed = pnum(L, r.speed, 0)
+      const span = rollSpan(ctx, String(r.axis ?? 'y'))
+      const [ws, we] = layerWindow(ctx, L)
+      const room = Math.max(0, we - ws - L.delay)
+      if (speed <= 0) {
+        // Fit: the roll finishes by definition, repeat or not, so the only thing that can go wrong
+        // is the price — the rate it had to invent to pay for it
+        if (room > 0 && span / room > READ_EM_PER_S) {
+          ctx.warnings.push(`'${L.fx.label}' has to move ${(span / room).toFixed(1)} em/s to finish in `
+            + `${room.toFixed(1)}s, which is faster than most people read — lengthen the slide, use fewer `
+            + 'lines, or set a speed and let the roll keep its own pace')
+        }
+        continue
+      }
+      const need = span / speed
+      if (!r.repeat && need > room + 0.05) {
+        ctx.warnings.push(`'${L.fx.label}' needs ${need.toFixed(1)}s to scroll ${span.toFixed(0)} em at `
+          + `${speed.toFixed(2)} em/s and the text window is ${room.toFixed(1)}s — lengthen the slide, `
+          + 'raise the speed, or set the speed to 0 to fit the travel into the window')
+      }
+    }
+  }
+}
+
 function generator (ctx: Ctx, L: ResolvedLayer, spec: any, u: number, tl: number, useed: number): number {
   let v: number
   if (spec.sine) {
@@ -701,6 +754,24 @@ function generator (ctx: Ctx, L: ResolvedLayer, spec: any, u: number, tl: number
     const g = spec.physics
     const s = clamp01(u) * Math.max(0.05, pnum(L, g.time ?? 1, 1))
     v = pnum(L, g.base ?? 0, 0) + pnum(L, g.velocity ?? 0, 0) * s + 0.5 * pnum(L, g.gravity ?? 0, 0) * s * s
+  } else if (spec.roll) {
+    // Scrolling credits and the stock ticker. One travel, measured: the frame's own extent plus
+    // the block's, so the last line really reaches the top. Speed 0 fits the travel into the text
+    // window; a speed keeps the rate and needs a long enough slide (the engine warns). A
+    // repeating roll wraps, and the wrap happens while the line is off screen.
+    // Twin of the "roll" branch in text_motion.py.
+    const g = spec.roll
+    const span = rollSpan(ctx, String(g.axis ?? 'y'))
+    const speed = pnum(L, g.speed, 0)
+    let travelled: number
+    if (speed > 0) {
+      const raw = speed * Math.max(0, tl)
+      travelled = g.repeat && span > 0 ? raw % span : Math.min(raw, span)
+    } else {
+      travelled = clamp01(u) * span
+    }
+    // centred travel: a roll that stops mid-way stops in the middle of the frame, not at the edge
+    v = span / 2 - travelled
   } else {
     v = 0
   }

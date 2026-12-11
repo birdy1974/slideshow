@@ -141,6 +141,19 @@ def _cases() -> list[tuple[str, Caption]]:
                                          motion=MotionPath([(50.0, 50.0), (80.0, 30.0), (50.0, 70.0), (20.0, 30.0), (50.0, 50.0)], "linear", rotate_along=True))),
         ("motion-path-letters-stagger", cap([L("fade"), L("motion-path", unit="char", stagger=0.35), L("fade-out")],
                                             motion=MotionPath([(25.0, 65.0), (50.0, 25.0), (75.0, 60.0)], "ease-in-out", rotate_along=True))),
+        # A7's measured scroll, on windows long enough for what it promises. The per-effect cases
+        # run 4 s, which is less than one pass of either roll: only here does the clamp (credits
+        # stop when they have gone) and the wrap (a ticker keeps going) actually happen, and the
+        # engine that forgets them differs from the other one only on a long slide.
+        # and Fit, where the engine invents the rate: sixteen lines through a four-second window is
+        # past READ_EM_PER_S, so both engines have to say so in the same words
+        ("roll-credits-fit", cap([L("fade"), L("credits-roll"), L("fade-out")],
+                                 text="\n".join(str(n) for n in range(16)))),
+        ("roll-credits-fill", cap([L("fade"), L("credits-roll", params={"speed": 1.5}), L("fade-out")],
+                                   text="A\nB\nC\nD\nE", end=30.0)),
+        ("roll-ticker-wrap", cap([L("fade"), L("ticker", params={"speed": 3.0}), L("fade-out")],
+                                 text="BREAKING NEWS TICKER THAT KEEPS GOING ROUND", end=60.0)),
+        ("roll-words-karaoke", cap([L("credits-roll"), L("word-pop")], end=12.0)),
     ]
     return out
 
@@ -154,7 +167,10 @@ class TwinEnginesAgree(unittest.TestCase):
         for name, cap in cases:
             comp = Compiler(cap, FONTS)
             ctx = comp.ctx
-            times = [round(0.0 + k * 0.08, 4) for k in range(int(cap.end / 0.08) + 1)] + [0.013, 1.234, 3.999]
+            # 0.08 s per sample as always, coarsened only for the long windows (the rolls) so the
+            # harness keeps its runtime; the wrap it needs to see takes seconds, not frames
+            step = max(0.08, round(cap.end / 125.0, 4))
+            times = [round(k * step, 4) for k in range(int(cap.end / step) + 1)] + [0.013, 1.234, 3.999]
             levels = sorted({ctx.gran, "line", "text", *(L.unit for L in ctx.stack)}, key=lambda s: s)
             payload["cases"].append({"caption": _caption_json(cap), "layout": _layout_json(comp.layout),
                                      "times": times, "levels": levels})

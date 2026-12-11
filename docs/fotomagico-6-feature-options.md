@@ -406,3 +406,37 @@ were tried; 17 were killed (membership at the boundary in both directions, the t
 clamp, the shifted `leave`, the neutralised entrance, the hidden photo, null-vs-delete, the
 empty-half report). The survivor is equivalent: a photo whose `gone` is exactly the cut is kept by
 `gone >= cut`, and its authored window `until > at` then rejects it anyway.
+
+### A7 as built (this work)
+
+The two motions FotoMagico has that this registry did not: **Credits roll** and **Stock ticker**
+(`registry/text-motion.json`, `credits-roll` / `ticker`, category *Motion*, both hold layers on the
+whole text). Neither is a new channel — both are one straight travel of the `y` / `x` channel. What
+is new is that the travel is **measured** rather than typed.
+
+| Decision | What it means |
+| --- | --- |
+| The distance is `rollSpan`, not a number in the registry | A credits column has to move one frame extent *plus the block's own extent*, or the last line never appears. That distance depends on the font, the text, the line height and the frame, none of which are known when the JSON is written — so the registry says *what* drives the roll and the engine measures it (`block_extent` → `roll_span` in `backend/app/text_motion.py`, `blockExtent` → `rollSpan` in `src/textMotionCore.ts`). `credits-rise` (5 em) and `marquee` (40 % of the frame) were left exactly as shipped: they are in projects, and correcting their numbers would restyle somebody's show unasked. |
+| A generator track, not keyframes | `tracks: {"y": {"roll": {"axis": "y", "speed": "$speed"}}}` joins the `sine` / `noise` / `flicker` / `bounce` / `physics` family in `_generator`. The measured distance is why a roll cannot be a keyframe list: `[0,0],[1,-5]` is a fraction of an em, and the right fraction is different for every caption. |
+| Fill and Fit are the `speed` parameter | **Fit** (`speed: 0`, the default for credits) spreads the measured travel over the text window: it always finishes, whatever the text is. **Fill** (a speed in em/s) keeps the rate, so the same text scrolls at the same speed however long the slide is — which is what credits and tickers actually do, and what makes a ticker composable with a karaoke entrance. |
+| A repeating roll wraps instead of stopping | `ticker` sets `repeat`, so the travel is `speed × seconds mod span`. Because the span includes the line's own width, the wrap happens while the line is entirely off screen — the one place a discontinuity cannot be seen. |
+| Both halves of the cost are said out loud | The compiler warns when Fill needs more window than the layer has (*lengthen the slide, raise the speed, or set it to 0*), and when Fit had to invent a rate past `READ_EM_PER_S` (*faster than most people read*). A repeating roll is never warned about for running out of road — a loop is *meant* to still be moving when the slide ends — but it is warned about for an invented rate exactly like a single pass, because crossing the frame twice does not make 17 em/s readable. The delay is subtracted from the room, because the roll starts when the layer starts, and a roll delayed past the end of its own window gets neither warning: no rate is computed over an empty window, not even to complain about it. The editor already prints `ctx.warnings`, so this reaches the person without new GUI. |
+| Nothing new is stored | No `MediaItem` field, no project change: two more effect ids in a list the editor already reads. An untouched project compiles to the same bytes, which is what `tests/test_text_motion_twin.py` — now including three long-window roll cases — holds both engines to. |
+
+Reach: the two tiles in the *Motion* category of the effect browser, and the **Rolling credits**
+preset (fade in, roll, fade out), all of it data — `src/textFx.ts` imports the registry file
+directly, so there is no list to update in the frontend.
+
+Verification: 27 tests (`backend/tests/test_text_credits.py`). The span is checked against the
+layout the HarfBuzz shaper produced, and against a longer block, a bigger frame and a wider axis;
+Fit is checked to start below the frame and end above it, to pass the middle at the middle of its
+window, and to travel exactly the measured span; Fill is checked to be a rate (em per second, read
+off the clock, not a fraction of the window) and to stop once the block has gone; the ticker is
+checked to return to the same offset one period later and to teleport only while off screen. Both
+warnings are pinned on both sides of their thresholds. The roll is also checked *inside* a karaoke
+stack: every word rides the block's travel and keeps its own arrival. And it is burned: an ASS
+overlay on a blank frame, with the ink's row centroid measured per sampled frame — the credits must
+be absent at both ends, present in the middle, and travelling upward, and the ticker's column
+centroid must fall with every sample. A scroll that is arithmetically tidy and never reaches the
+pixels fails here and nowhere else.
+
