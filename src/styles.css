@@ -2384,3 +2384,37 @@ html.modal-open,html.modal-open body{overflow:hidden}
 .collage-v2 .cv2-cols .btn.ghost{color:#4a4e45;background:#f8f8f5}
 .collage-v2 .cv2-cols .font-chip{background:#fff;border-color:var(--line);color:#2c2f29}
 .collage-v2 .cv2-cols .font-chip .font-chip-name{color:#2c2f29}
+/* A8 · the media check: the footer badge and the relink popup (src/MediaCheckPanel.tsx).
+   The badge only exists when something is actually missing, and it is amber for a file the check
+   can offer a new home for, red for one it cannot — the difference between "relink it" and "go find
+   it again". */
+.media-badge{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 9px;border-radius:13px;border:1px solid #ecd9a8;background:#fff8e6;color:#8a6d1f;font:700 11px Manrope;cursor:pointer}
+.media-badge.found{border-color:#c9d8ae;background:#f2f7e7;color:#54702a}
+.media-badge svg{width:12px;height:12px}
+.media-check-backdrop{display:grid;place-items:center;padding:24px}
+.media-check{width:min(660px,94vw);max-height:min(78vh,720px);display:flex;flex-direction:column;background:#fbfbf9;border:1px solid #dcddd7;border-radius:12px;box-shadow:0 18px 48px #25282033;overflow:hidden}
+.media-check>header{display:flex;align-items:flex-start;gap:12px;padding:17px 19px 14px;border-bottom:1px solid #e7e7e2}
+.media-check>header h2{font:700 15px Manrope;margin:0}
+.media-check>header p{margin:3px 0 0;font-size:11px;color:#85877f}
+.media-check>header .icon-button{margin-left:auto}
+.media-check .notice{margin:14px 19px 0}
+.media-check-busy{display:flex;align-items:center;gap:7px;margin:14px 19px 0;color:#74776f;font-size:11px}
+.media-entries{list-style:none;margin:12px 0 0;padding:0 19px 6px;overflow:auto;flex:1}
+.media-entry{border:1px solid #e4e4de;border-radius:9px;background:#fff;padding:11px 12px;margin-bottom:10px}
+.media-entry-head{display:flex;align-items:center;gap:7px;font-size:12px}
+.media-entry-head svg{color:#a9822f;flex:none}
+.media-entry-head strong{font:700 12px Manrope}
+.media-entry-head span{margin-left:auto;font-size:9px;color:#9a9d95;white-space:nowrap}
+.media-entry-path{display:block;margin-top:6px;font-size:10px;color:#6d7068;word-break:break-all}
+.media-entry-reason{margin:4px 0 0;font-size:10px;color:#9a9d95}
+.media-entry-none{margin:8px 0 0;font-size:10px;color:#8a6d1f}
+.media-candidates{display:flex;flex-direction:column;gap:6px;margin-top:9px}
+.media-candidate{display:flex;align-items:center;gap:10px;text-align:left;border:1px solid #dfe3d5;background:#f8faf3;border-radius:7px;padding:7px 9px;cursor:pointer}
+.media-candidate:hover{border-color:#a8bf7f;background:#f2f7e7}
+.media-candidate.same{border-color:#c9dcae}
+.media-candidate-path{font-size:10px;color:#3f4438;word-break:break-all;flex:1;min-width:0}
+.media-candidate-meta{display:flex;align-items:center;gap:6px;font-size:9px;color:#85877f;white-space:nowrap}
+.media-candidate-meta em{display:inline-flex;align-items:center;gap:3px;font-style:normal;font-weight:700;color:#54702a}
+.media-check>footer{display:flex;align-items:center;gap:10px;padding:11px 19px;border-top:1px solid #e7e7e2;background:#f5f5f1}
+.media-check>footer>button:nth-child(3){margin-left:auto}
+.media-check>footer span{margin-left:auto;font-size:10px;color:#85877f}

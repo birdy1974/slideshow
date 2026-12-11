@@ -440,3 +440,41 @@ be absent at both ends, present in the middle, and travelling upward, and the ti
 centroid must fall with every sample. A scroll that is arithmetically tidy and never reaches the
 pixels fails here and nowhere else.
 
+### A8 as built (this work)
+
+Missing-media pre-flight and one-click relink: the question FotoMagico asks when a library is
+opened — *is everything this show needs still where you said it was* — asked here before Render
+instead of as a 422 after it.
+
+| Decision | What it means |
+| --- | --- |
+| The check resolves a path the way the render does | Every reference goes through `source_path`, the same function `validate_mount_references` and the renderer call, so the pre-flight cannot promise a file the job will refuse. A test asserts that agreement directly, and another asserts an empty file (a half-hydrated NAS placeholder that renders as black) counts as missing. |
+| The reference walk is a twin | `project_references` in `backend/app/diagnostics.py` and `projectReferences` in `src/mediaCheck.ts` enumerate the same fields in the same order — an item's own file, a collage's photos plus its background plus a title's own `frameBackgroundImage`, and the soundtrack's tracks — including the bare `type: "collage"` shape the renderer still accepts. The popup patches a reference by slide number and photo name, so a walk that disagreed by one would relink the wrong slide; `media_check.mjs` compares the two walks on every shape. |
+| Identity is name + size + mtime, and the project has to remember | That is FotoMagico's rule, and it needs what the file looked like when it was picked. New items, collage photos and soundtrack tracks now keep `bytes` / `modified` from the library listing; a project saved before that remembers only the name, and the popup says *namesake* instead of promising. Nothing at render time reads the pair, so an untouched project is untouched. |
+| Ranking is evidence, not a guess | Candidates are scored size + time + how much of the folder tail they share (the usual accident is the same tree mounted one level deeper), and `same` is only set when both remembered facts match. Two seconds of slack on the timestamp; an empty file is never offered as somewhere a photo went. |
+| One bounded walk, started only when needed | A healthy project costs a handful of `stat` calls and never walks a volume — `searched` is `0` then, and the popup says *nothing had to be searched*. When something *is* missing, all missing names share one breadth-first walk with an entry budget; `searched` is the number of library entries it read (the same counter that stopped it, so the popup can tell a five-folder search from a five-thousand-file one) and `truncated` says out loud that the list of places to look is not complete. Hidden library folders (`.Spotlight-V100`) are not findings. |
+| Unmounted is not the same story as missing | `mounts` answers per root, and the popup leads with *"/videos is not mounted right now — plug it back in"* before offering ten relinks that would have been fine on their own. |
+| Nothing is written but the project the person edits | `POST /api/media/check` (the live editor state) and `GET /api/media/check?project=id` (a stored one) are read-only — a test proves the filesystem is untouched and the caller's project object unchanged. The relink itself is a normal edit: it writes `path`, `name`, the stream `src` through the editor's own URL rule, and fresh `bytes` / `modified`, then re-checks. |
+| Where the badge lives | This app has no page footer; the status strip is the top bar, so the badge sits beside *Backend ready*: amber when the missing files can be relinked, red when they cannot, absent when nothing is missing. It appears after a project is loaded — never for the starter demo, which points at photos nobody owns. |
+
+Verification: 35 tests (`backend/tests/test_media_check.py`). The reference walk is checked on every
+shape of project — plain photo, movie, nested collage, the bare `type: 'collage'` shape, a title on a
+picture, a soundtrack — and then compared against the TypeScript walk file by file through a Node
+driver. The verdicts: a file that is there, one that moved, one that was never there, one outside the
+mounts (an entry, not a crash), a zero-byte file, and an unmounted volume named as such. The identity
+rule is tested one half at a time — right size and wrong date, right date and wrong size, both halves
+matching — with the two-second slack written as a literal, because a test that reads `MTIME_SLACK`
+back and compares against it passes for any value the constant holds. Ranking is tested too: the
+shared folder tail lifts a renamed tree above an unrelated namesake, and past two shared folder names
+it stops counting, so depth cannot out-shout evidence. A relink the editor performs is re-checked by
+the backend and must come back with nothing missing, must not disturb the neighbouring slide, and must
+write all three fields a collage slide keeps; a stale report refuses to patch a slide that no longer
+names the file. The routes are pinned in source and called, and the pre-flight proves it writes
+nothing: the volume is unchanged, and so is the caller's project.
+
+The claim that a relink leads somewhere *real* is not geometry math: FFmpeg writes a 64×48 red clip,
+its folder is renamed, and the candidate the report offers is decoded frame by frame — 10 frames of the
+red the show was built out of, or the test fails. A 39-mutant battery over the rule (the slack, each
+half of the identity conjunction, the capped tail, the walk's budget and its honesty, the empty-file
+rule, every field the walk reads, and four ways a relink could write the wrong field) came back with
+39 killed.

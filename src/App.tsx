@@ -58,6 +58,8 @@ import type { RandomScope } from './transitionControls'
 import { EASING_DEFAULT, getGLParams, isGLTransition, transitionPreviewUrl, transitionSymbol } from './transitionCatalog'
 import { uploadFile, isUploadableFile, type UploadItem, type UploadsStatus } from './uploads'
 import { THUMB_STALL_MS, isThumbnailFile, reserveThumbnailSlot, watchViewportOnce } from './mediaThumbs'
+import { MediaCheckPanel } from './MediaCheckPanel'
+import { applyRelink, checkMedia, type MediaCandidate, type MediaEntry, type MediaReport } from './mediaCheck'
 import { PopupBackdrop, useEscapeToClose, useLayer } from './layers'
 import { CollageArrangementThumb } from './CollageArrangementThumb'
 import { CollageTimingLanes } from './CollageTimingLanes'
@@ -641,6 +643,8 @@ function rotationStyle(rotation: number | undefined, base?: React.CSSProperties)
 
 type AudioTrack = {
   id: number; name: string; path: string; duration: string; color: string;
+  // Remembered from the library listing, for the media check's relink rule — see MediaItem.bytes.
+  bytes?: number; modified?: number;
   // Per-track edit (seconds): keep only [trimStart, trimEnd) of the file and
   // ramp the volume at the kept region's edges. All optional; missing = whole file.
   trimStart?: number; trimEnd?: number; fadeIn?: number; fadeOut?: number;
@@ -1511,6 +1515,14 @@ function App() {
   const [defaultStack, setDefaultStack] = useState<TextFxLayer[]>(() => defaultTextFx())
   const [defaultTextY, setDefaultTextY] = useState(72)
   const [showTextStyles, setShowTextStyles] = useState(false)
+  // A8's pre-flight (src/mediaCheck.ts ↔ backend/app/diagnostics.py). The report is about the
+  // project that is *loaded*, so it is asked once per load and again after every relink; the badge
+  // stays out of the way while nothing is missing. `mediaCheckNonce` is the only reason a check
+  // runs — bumping it says "look again at whatever the storyline holds now".
+  const [mediaReport, setMediaReport] = useState<MediaReport | null>(null)
+  const [mediaChecking, setMediaChecking] = useState(false)
+  const [showMediaCheck, setShowMediaCheck] = useState(false)
+  const [mediaCheckNonce, setMediaCheckNonce] = useState(0)
   const [editingTextFrame, setEditingTextFrame] = useState<number | null>(null)  // Id of a text frame created by "Add text frame" that has not been saved
   // yet: Cancel/close removes it again, only Done keeps it in the storyline.
   const [pendingTextFrame, setPendingTextFrame] = useState<number | null>(null)
@@ -1778,6 +1790,9 @@ function App() {
     // Projects saved before the defaults existed simply keep the built-in values.
     setGlobalSlideDuration(clampSlideDefault(saved.defaults?.slideSeconds))
     setGlobalDuration(clampTransitionDefault(saved.defaults?.transitionSeconds))
+    // A8: the project a person opened is the one whose volume may have moved. Asked after the
+    // state has settled (the nonce effect runs on the next render), never on the starter demo.
+    setMediaCheckNonce(value => value + 1)
   }
   useEffect(()=>{
     const restore=async()=>{try{
@@ -1791,6 +1806,29 @@ function App() {
 
   const notify = (message: string) => { setToast(message); window.setTimeout(() => setToast(''), message.includes('\n') ? 12000 : 3500) }
   const audioPreview = useAudioPreview(message => notify(message))
+  const runMediaCheck = () => {
+    setMediaChecking(true)
+    const project = { media, soundtrack: { tracks: audioTracks } }
+    checkMedia(project)
+      .then(report => {
+        setMediaReport(report)
+        if (report.missing) notify(`${report.missing} file${report.missing === 1 ? '' : 's'} in this project ${report.missing === 1 ? 'is' : 'are'} no longer where they were — see the media check`)
+      })
+      .catch(() => setMediaReport(null))
+      .finally(() => setMediaChecking(false))
+  }
+  // Only ever after a load or a relink: a check walks the volumes when something is missing, and
+  // the storyline changes on every drag.
+  useEffect(() => { if (mediaCheckNonce) runMediaCheck() }, [mediaCheckNonce])  // eslint-disable-line react-hooks/exhaustive-deps
+  const relinkMedia = (entry: MediaEntry, candidate: MediaCandidate) => {
+    const patched = applyRelink({ media, soundtrack: { tracks: audioTracks } }, entry, candidate,
+      path => mediaFileUrl(mediaRootFromPath(path, entry.kind === 'movie' ? 'videos' : 'photos'), path))
+    if (!patched) { notify('That slide no longer names this file — check the media list again'); return }
+    setMedia(patched.media as MediaItem[])
+    if (entry.slide === null) setAudioTracks(patched.soundtrack.tracks as AudioTrack[])
+    notify(`Relinked to ${candidate.path}`)
+    setMediaCheckNonce(value => value + 1)
+  }
   /**
    * The project name and the output filename are one name. Typing in the header
    * renames the file too (through `safeFilename`, which only touches characters
@@ -2172,6 +2210,9 @@ function App() {
       }
       additions.push({
         id: Date.now() + index, name: file.name, path: file.path, src,
+        // remembered for the media check's relink rule (src/mediaCheck.ts)
+        bytes: Number.isFinite(Number(file.size)) ? Number(file.size) : undefined,
+        modified: Number.isFinite(Number(file.modified)) ? Number(file.modified) : undefined,
         type: file.kind as 'image' | 'video', duration,
         effect: 'None',
         transition: 'Fade', transitionTime: transitionSeconds,
@@ -2803,7 +2844,10 @@ function App() {
         <button type="button" onClick={() => jumpTo('section-render')}>Ready to generate</button>
         <button className={activeTab === 'renders' ? 'active' : ''} onClick={() => setActiveTab('renders')}><ListVideo size={16}/> Render queue <span className="count">1</span></button>
       </nav>
-      <div className="top-actions"><span className={`system-ok ${backendOnline?'':'offline'}`}><i/> {backendOnline?'Backend ready':'Backend offline'}</span><button className="icon-button" title="Help"><CircleHelp size={18}/></button></div>
+      <div className="top-actions"><span className={`system-ok ${backendOnline?'':'offline'}`}><i/> {backendOnline?'Backend ready':'Backend offline'}</span>{mediaReport && mediaReport.missing > 0 && <button type="button" className={`media-badge ${mediaReport.recoverable ? 'found' : 'lost'}`}
+        onClick={() => setShowMediaCheck(true)}
+        title={`${mediaReport.missing} file${mediaReport.missing === 1 ? '' : 's'} this project needs cannot be opened${mediaReport.recoverable ? ` · ${mediaReport.recoverable} can be relinked` : ''}`}>
+        <AlertTriangle size={12}/>{mediaReport.missing} missing</button>}<button className="icon-button" title="Help"><CircleHelp size={18}/></button></div>
     </header>
 
     {activeTab === 'renders' ? <RenderQueue projectId={projectId} onBack={() => setActiveTab('editor')} /> : <main>
@@ -2960,6 +3004,8 @@ function App() {
         }
       }} onClose={() => setCollageLook(null)} />
     })()}
+    {showMediaCheck && <MediaCheckPanel report={mediaReport} busy={mediaChecking}
+      onRelink={relinkMedia} onRecheck={() => setMediaCheckNonce(value => value + 1)} onClose={() => setShowMediaCheck(false)} />}
     {editingPictureText != null && (() => { const target = media.find(x => x.id === editingPictureText); return target && target.type !== 'title'
       ? <TextEditor mode="picture" item={target} src={itemThumbUrl(target) || ''} defaults={{ fontFamily, fontSize: Number(fontSize) || 48, fontColor, bold: textBold, italic: textItalic, underline: textUnderline, outline: textOutline, textX: defaultTextX, textY: defaultTextY, textFx: defaultStack }} onSave={change => { patch(target.id, change); setEditingPictureText(null) }} onClose={() => setEditingPictureText(null)} onOpenKaraoke={() => setKaraokeItemId(target.id)} />
       : null })()}
@@ -3000,7 +3046,7 @@ function App() {
       if (target) {
         const current = target.collage?.photos ?? []
         const seen = new Set(current.map(p => p.path))
-        const added = files.filter((f:any) => f.kind === 'image' && !f.empty && !seen.has(f.path)).slice(0, MAX_COLLAGE_PHOTOS - current.length).map((f:any) => ({ path: String(f.path), name: String(f.name || '') }))
+        const added = files.filter((f:any) => f.kind === 'image' && !f.empty && !seen.has(f.path)).slice(0, MAX_COLLAGE_PHOTOS - current.length).map((f:any) => ({ path: String(f.path), name: String(f.name || ''), bytes: Number(f.size) || undefined, modified: Number(f.modified) || undefined }))
         if (added.length) {
           const base = target.collage ?? { layout: 'stack' as const, animation: 'drop' as const, shape: '4:3' as const, seed: 1 }
           patchCollageItem(id, { collage: { ...base, photos: [...current, ...added] } })
@@ -3052,6 +3098,8 @@ function App() {
           const seconds = await probeMediaDuration(mediaFileUrl('music', file.path), 'audio')
           additions.push({
             id: Date.now() + index, name: file.name, path: file.path,
+            bytes: Number.isFinite(Number(file.size)) ? Number(file.size) : undefined,
+            modified: Number.isFinite(Number(file.modified)) ? Number(file.modified) : undefined,
             duration: seconds > 0 ? formatClock(seconds) : '0:00',
             color: ['#91a96b', '#7898aa', '#b78670'][index % 3],
           })

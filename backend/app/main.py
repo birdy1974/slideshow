@@ -28,7 +28,7 @@ from .project_files import ProjectFileExistsError, ReadOnlyMountError, project_f
 from .renderer import OutputExistsError, Renderer
 from .transition_previews import PreviewUnavailable, TransitionPreviewCache, slugify
 from .text_effect_previews import TextEffectPreviewCache
-from .diagnostics import diagnose
+from .diagnostics import diagnose, media_report
 from .font_registry import fonts_status
 from .job_recovery import recover_jobs
 from .uploads import UploadRejected, store_upload, uploads_status
@@ -407,6 +407,44 @@ def browse_media(root: str = Query(pattern="^(photos|videos|music|output|uploads
     except UnsafePath as exc: raise HTTPException(400, str(exc)) from exc
     except FileNotFoundError as exc: raise HTTPException(404, f"Folder not found: {exc}") from exc
     except PermissionError as exc: raise HTTPException(403, str(exc)) from exc
+
+
+class MediaCheckPayload(BaseModel):
+    """The live editor state, for a pre-flight of what *this* project names."""
+    model_config = ConfigDict(extra="allow")
+    media: list[dict[str, Any]] = Field(default_factory=list)
+    soundtrack: dict[str, Any] = Field(default_factory=dict)
+
+
+@app.post("/api/media/check")
+def media_check_route(payload: MediaCheckPayload) -> dict[str, Any]:
+    """Pre-flight the open project: which of its files are still there, and where a moved one went.
+
+    Today a renamed folder or an unmounted volume is discovered by the render job, as a 422 a
+    person reads *after* waiting for FFmpeg to start. This is the same question asked before that:
+    every path the project names (`media[].path`, a collage's photos and background, the soundtrack's
+    tracks) resolved through the same `source_path` the renderer uses, so the answer cannot disagree
+    with the render it predicts.
+
+    Missing references come back with `candidates[]` — other files on the mounts with the same name,
+    ranked by the byte count and the modification time the project remembers, which is FotoMagico's
+    relink rule and the only evidence that identifies a moved file rather than a namesake. The
+    search is one bounded walk shared by all the missing names, and it happens only when something
+    is missing: a healthy project costs a few `stat` calls.
+
+    Nothing is written. The popup that shows this applies a relink by editing the item, which the
+    person then saves like any other change.
+    """
+    return media_report(settings, payload.model_dump(mode="json"))
+
+
+@app.get("/api/media/check")
+def media_check_saved(project: int) -> dict[str, Any]:
+    """The same pre-flight for a stored project, by id — for a check nobody has to open it for."""
+    row = db.get_project(project)
+    if not row:
+        raise HTTPException(404, "Project not found")
+    return media_report(settings, row)
 
 
 @app.post("/api/media/folders", status_code=201)
