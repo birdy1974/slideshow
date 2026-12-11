@@ -703,7 +703,7 @@ export type CollageLookEntrance = 'develop' | 'flashIn' | 'colourFlood' | 'hueSw
 /** Every entrance id, reveals included: what the pickers list and what
  *  `normalizeCollage` accepts. */
 export type CollageExit = 'none' | 'sweep' | 'deal' | 'shuffle' | 'fade' | 'reverse'
-export type CollageMotion = 'none' | 'drift' | 'float' | 'orbit' | 'shake' | 'sway' | 'breathe' | 'pulse' | 'beat' | 'move' | 'turn' | 'spin'
+export type CollageMotion = 'none' | 'drift' | 'float' | 'orbit' | 'shake' | 'sway' | 'breathe' | 'pulse' | 'beat' | 'move' | 'turn' | 'spin' | 'zoom'
 /** An animated look: the photo's colour changes over time, on top of whatever
  *  static filter it already has. */
 /** The six clocks an entrance can run on. `linear` is the identity and is never
@@ -756,20 +756,20 @@ export const COLLAGE_ANIM_IDS_ALL: CollageAnimation[] = [...COLLAGE_ANIMS_ALL, .
  *  scaling ones are separate because FFmpeg can only hold discrete sizes. */
 /** Motions that only move and turn a photo: a render can follow them per
  *  frame, so they cost nothing but two expression terms. */
-export const COLLAGE_MOTIONS: CollageMotion[] = ['none', 'drift', 'float', 'orbit', 'shake', 'sway', 'breathe', 'pulse', 'beat', 'move', 'turn', 'spin']
+export const COLLAGE_MOTIONS: CollageMotion[] = ['none', 'drift', 'float', 'orbit', 'shake', 'sway', 'breathe', 'pulse', 'beat', 'move', 'turn', 'spin', 'zoom']
 /** Motions that change SIZE. FFmpeg's `scale` freezes its output dimensions at
  *  init, so these ride the size ladder: the ladder samples the twin, quantises
  *  the tail and holds each size for its window. Slower to render, which is why
  *  they are a separate group in the picker. */
-export const COLLAGE_SCALE_MOTIONS: CollageMotion[] = ['breathe', 'pulse', 'beat']
+export const COLLAGE_SCALE_MOTIONS: CollageMotion[] = ['breathe', 'pulse', 'beat', 'zoom']
 export const COLLAGE_LOOK_ANIMS: CollageLookAnim[] = ['none', 'toBw', 'toColor', 'flicker', 'invert', 'hueFlip']
 /** Motions that travel to an end state and hold it, rather than looping. With
  *  a `motionDuration` they finish at that moment; looping motions settle back
  *  to rest instead, because freezing mid-bob looks broken. */
-export const COLLAGE_ONESHOT_MOTIONS: CollageMotion[] = ['move', 'turn', 'spin', 'drift', 'breathe']
+export const COLLAGE_ONESHOT_MOTIONS: CollageMotion[] = ['move', 'turn', 'spin', 'drift', 'breathe', 'zoom']
 /** Motions whose end state the user picks rather than the strength slider: the
  *  editor offers a target handle instead of an amplitude. */
-export const COLLAGE_TARGET_MOTIONS: CollageMotion[] = ['move', 'turn']
+export const COLLAGE_TARGET_MOTIONS: CollageMotion[] = ['move', 'turn', 'zoom']
 /** Amplitudes of the per-photo motions: dx / dy in % of the frame, rot in
  *  degrees, speed in radians per second, decay in 1/s (0 = no decay) and scale
  *  as a fraction of the resting size. Both engines build their numbers from
@@ -789,13 +789,14 @@ export const MOTION: Record<Exclude<CollageMotion, 'none'>, {
   // moveY / turnTo), so their row is all zeros; spin's rot is degrees/second.
   move: { dx: 0, dy: 0, rot: 0, speed: 0, decay: 0, scale: 0 },
   turn: { dx: 0, dy: 0, rot: 0, speed: 0, decay: 0, scale: 0 },
+  zoom: { dx: 0, dy: 0, rot: 0, speed: 0, decay: 0, scale: 0 },
   spin: { dx: 0, dy: 0, rot: 45, speed: 0, decay: 0, scale: 0 },
 }
 /** The turn a motion reaches at full amplitude, in degrees — sprite-canvas
  *  headroom, exactly like an entrance spin. */
 export const MOTION_SPIN: Record<Exclude<CollageMotion, 'none'>, number> = {
   drift: 0, float: 1.2, orbit: 0, shake: 1.8, sway: 1.5, breathe: 0, pulse: 0, beat: 0,
-  move: 0, turn: 180, spin: 180,
+  move: 0, turn: 180, spin: 180, zoom: 0,
 }
 /** Amplitudes of the animated looks: how far the colour travels (saturation
  *  multiplier or brightness multiplier) and how fast it dies out. */
@@ -821,6 +822,11 @@ export const MOTION_DURATION_MIN = 0.3
 export const MOTION_DURATION_MAX = 12
 /** How far a `move` target may travel, in % of the frame, and how far a `turn`
  *  target may rotate, in degrees. Both clamp, neither fold. */
+// How far a `zoom` motion may take the photo, and the fix point's own bounds. A
+// destination of 1.0 and an anchor at 50 mean "nothing chosen" and are never written.
+export const ZOOM_RANGE_MIN = 0.4
+export const ZOOM_RANGE_MAX = 2.6
+export const FOCUS_DEFAULT = 50
 export const MOVE_RANGE = 60
 export const TURN_RANGE = 180
 /** Seconds of negative an `invert` look lasts on a photo that has no entrance
@@ -970,7 +976,15 @@ export interface CollagePhoto extends CollagePhotoLook {
   turnTo?: number
   /** An animated look: this photo's colour changes over time, on top of the
    *  static filter it already has. */
-  lookAnim?: CollageLookAnim
+  lookAnim?: CollageLookAnim,
+  /** The size a `zoom` motion ends at, 1 = the size it rests at. The authored half of a
+   *  pan-and-zoom; `fx` / `fy` decide which point of the mat stays put while it grows. */
+  zoomTo?: number
+  /** The fix point, percent of the mat. The point that does NOT move while the photo
+   *  scales: zoom about a face and the face holds its place while the frame slides away
+   *  from it. 50/50 — the centre, what every project means — is never written. */
+  fx?: number
+  fy?: number
   /** Which clock the arrival runs on — the same move, sampled on a different
    *  curve. It warps the progress every channel reads, so the offsets, the tilt,
    *  the size ladder and a mask sweep cannot separate. Missing / `linear` = the
@@ -2858,6 +2872,12 @@ export function photoState (spec: CollageSpec, i: number, t: number, leadIn = 0,
   // writes — a flop negates scaleX, a vertical flip is that same negation plus a half turn
   // (rotate(180)·scaleX(-1) is exactly scaleY(-1)). The render reaches the same pixels with
   // `colorchannelmixer=aa`, `hflip`/`vflip` and a refused overlay.
+  // The fix point, after every scale has spoken and before the extras, so the marker, the
+  // pixels and the MP4 all aim at the same point.
+  {
+    const [shiftX, shiftY] = focusShift(spec, i, st, aspect, ratios)
+    if (shiftX || shiftY) { st.dx += shiftX; st.dy += shiftY }
+  }
   if (photoHidden(spec, i)) st.alpha = 0
   else st.alpha = st.alpha * photoOpacity(spec, i)
   {
@@ -3037,6 +3057,11 @@ export function addMotion (spec: CollageSpec, i: number, t: number, st: PhotoSta
   } else if (id === 'turn') {
     // Turns to the end angle the user picked, from the photo's resting tilt.
     out.rot += photoTurnTo(spec, i) * smoothstep(clamp01(u / span))
+  } else if (id === 'zoom') {
+    // Grows to the size the user picked and holds it: the authored half of a pan-and-zoom,
+    // whose other half is the fix point. `breathe` is this lane with a machine-chosen
+    // amplitude; the render rides it on the size ladder, as every scaling motion must.
+    out.scale *= 1 + (photoZoomTo(spec, i) - 1) * smoothstep(clamp01(u / span))
   } else if (id === 'spin') {
     // Continuous rotation: it turns for `span` seconds and keeps the angle it
     // reached, which is what "spin for three seconds" means. M.rot is degrees
@@ -3194,6 +3219,50 @@ export function photoTurnTo (spec: CollageSpec, i: number): number {
 
 /** Degrees of sprite-canvas headroom photo i's motion needs — the turn a
  *  motion reaches at full amplitude, or for `turn` the photo's own target. */
+/** The scale a `zoom` motion ends at (twin of `photo_zoom_to()`). */
+export function photoZoomTo (spec: CollageSpec, i: number): number {
+  const raw = photoField(spec, i, 'zoomTo')
+  const v = typeof raw === 'number' && Number.isFinite(raw) ? raw : null
+  if (v === null) return 1
+  return Math.max(ZOOM_RANGE_MIN, Math.min(ZOOM_RANGE_MAX, v))
+}
+
+/** The point of the mat that does not move while the photo scales, in percent (twin of `photo_focus()`). */
+export function photoFocus (spec: CollageSpec, i: number): [number, number] {
+  const read = (key: 'fx' | 'fy'): number => {
+    const raw = photoField(spec, i, key)
+    const v = typeof raw === 'number' && Number.isFinite(raw) ? raw : null
+    return v === null ? FOCUS_DEFAULT : Math.max(0, Math.min(100, v))
+  }
+  return [read('fx'), read('fy')]
+}
+
+/** Did anyone aim this photo? The shift is skipped at the centre, which is what keeps an
+ *  untouched project emitting exactly the expressions it always did. */
+export function hasFocus (spec: CollageSpec, i: number): boolean {
+  const [fx, fy] = photoFocus(spec, i)
+  return fx !== FOCUS_DEFAULT || fy !== FOCUS_DEFAULT
+}
+
+/** The offset that pins the fix point, in percent of the frame (twin of `focus_shift()`).
+ *
+ *  Scaling a box by S about its centre moves a point at local offset d to S·d, so holding
+ *  that point still means bringing the box back by (1 − S)·d. It runs once, after every
+ *  scale in the chain has spoken — the entrance's, the depth push, Ken Burns, the motion's —
+ *  so the anchor is one point for the whole life of the photo rather than one per lane.
+ *  The box is what moves, so a mirror does not enter this: on a flopped photo the anchor is
+ *  read on the unmirrored mat, which is what the marker on the stage shows.
+ */
+export function focusShift (spec: CollageSpec, i: number, st: { dx: number; dy: number; scale: number; scaleX: number },
+                           aspect: number, ratios?: ArrayLike<number | undefined>): [number, number] {
+  if (!hasFocus(spec, i)) return [0, 0]
+  const pl = placements(spec, aspect, ratios)[i]
+  const [fx, fy] = photoFocus(spec, i)
+  const h = photoMatHeight(spec, i, pl.w, aspect, ratios)
+  const sw = st.scale * Math.abs(st.scaleX)
+  return [(fx - FOCUS_DEFAULT) / 100 * pl.w * (1 - sw), (fy - FOCUS_DEFAULT) / 100 * h * (1 - st.scale)]
+}
+
 export function motionSpin (spec: CollageSpec, i: number): number {
   const { id, amount } = photoMotion(spec, i)
   if (id === 'none') return 0
@@ -3328,6 +3397,12 @@ export function normalizeCollage (raw: unknown): CollageSpec | undefined {
       // written at all, so an untouched slide normalises to the fields it always had.
       ...(cleanCurve(p.curve) ? { curve: cleanCurve(p.curve) } : {}),
       ...(secondsOf(p.moveIn) > 0 ? { moveIn: Math.round(secondsOf(p.moveIn) * 1000) / 1000 } : {}),
+      ...(typeof p.zoomTo === 'number' && Number.isFinite(p.zoomTo) && p.zoomTo !== 1 && p.zoomTo !== 0
+        ? { zoomTo: Math.round(Math.max(ZOOM_RANGE_MIN, Math.min(ZOOM_RANGE_MAX, p.zoomTo)) * 1000) / 1000 } : {}),
+      ...(typeof p.fx === 'number' && Number.isFinite(p.fx) && p.fx !== FOCUS_DEFAULT
+        ? { fx: Math.round(Math.max(0, Math.min(100, p.fx)) * 10) / 10 } : {}),
+      ...(typeof p.fy === 'number' && Number.isFinite(p.fy) && p.fy !== FOCUS_DEFAULT
+        ? { fy: Math.round(Math.max(0, Math.min(100, p.fy)) * 10) / 10 } : {}),
       ...(secondsOf(p.moveEnd) > 0 ? { moveEnd: Math.round(secondsOf(p.moveEnd) * 1000) / 1000 } : {}),
       // A photo's own answer to the three pile-wide effects. Explicit either way, so an
       // `undefined` here means "inherit" and must stay unwritten.

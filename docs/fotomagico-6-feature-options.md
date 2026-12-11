@@ -301,3 +301,31 @@ product feels finished:
   validation is a 422 at submit time. Surfacing the same facts as chips on the timeline
   rows — we already compute the true duration there — is a much smaller change than it
   sounds, and it pairs with A5/A8.
+
+### A3 as built — `zoom` and the fix point
+
+Two fields per photo, both optional and both never written at their default:
+
+| field | means | default | range |
+|---|---|---|---|
+| `zoomTo` | the size a `zoom` motion ends at, as a multiple of the size the photo rests at | unwritten = 1.0 | 0.4 … 2.6 |
+| `fx`, `fy` | the point of the mat that stays put while the photo scales, in % of the mat | unwritten = 50 / 50 | 0 … 100 |
+
+`zoom` is the third **destination** motion after `move` and `turn`: its amplitude is the
+number on the photo, not a share of the strength slider, and it holds the size it reaches. It
+joins `breathe`/`pulse`/`beat` on the size ladder, which is why it needed no new render
+machinery at all — the ladder samples the twin and emits one baked still per distinct size.
+
+The anchor is one additive term, applied **after** every scale in the chain (the entrance's,
+the depth push, Ken Burns, the motion's own):
+
+```
+shift = (focus − centre) × (1 − scale) × matSize        # in % of the frame
+```
+
+which is why it composes with the other scaling lanes without a second pass, why a photo at
+its resting size is not moved at all, and why the render needs only its existing `overlay=x=`:
+each ladder level knows its own literal size, so each gets its own correction, and the compact
+single-sprite variant gets the same term as an expression (`cw − w_expr`). The two variants
+must be patched together, and both are rendered in `test_collage_focus_zoom.py`: the point
+stays inside ~1.4 px of where it was as the photo grows by 55%.

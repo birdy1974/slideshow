@@ -1764,6 +1764,15 @@ main{max-width:1680px;margin:auto;padding:34px 36px 70px}.project-heading{displa
 .collage-lane-num b{font-size:9px;color:#8b907f;min-width:9px}
 
 .collage-move-ghost{position:absolute;z-index:7;box-sizing:border-box;pointer-events:none;border:2px dashed var(--lime);opacity:.92}
+/* The fix point a zoom is aimed with: a crosshair with a dot, drawn in the photo layer so it
+   rides the mat it marks, and counter-scaled every frame so it stays this size on screen.
+   Cyan, not lime: the lime already means "selected" and "where it ends up". */
+.collage-focus-mark{position:absolute;z-index:8;width:30px;height:30px;padding:0;border:0;background:none;display:grid;place-items:center;cursor:crosshair;pointer-events:auto;touch-action:none}
+.collage-focus-cross{position:absolute;inset:0;background:linear-gradient(#8fdcff,#8fdcff) center/100% 1px no-repeat,linear-gradient(#8fdcff,#8fdcff) center/1px 100% no-repeat;opacity:.8}
+.collage-focus-dot{position:absolute;width:11px;height:11px;border-radius:50%;border:1.5px solid #8fdcff;background:#0d1a20c8;box-shadow:0 0 6px #0009}
+.collage-focus-mark:hover .collage-focus-dot{background:#8fdcff55}
+.collage-focus-mark:active{cursor:grabbing}
+.collage-focus-mark:focus-visible{outline:1px solid #8fdcff;outline-offset:3px}
 
 .collage-move-handle,.collage-turn-handle{position:absolute;z-index:9;display:grid;place-items:center;width:26px;height:26px;padding:0;border:1px solid #a4ca6c;border-radius:50%;background:#1b1f18e8;color:#d1ef9d;box-shadow:0 2px 8px #0009;cursor:grab;pointer-events:auto;touch-action:none}
 

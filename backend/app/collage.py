@@ -1562,18 +1562,18 @@ EXITS = ("none", "sweep", "deal", "shuffle", "fade", "reverse")
 # radians per second, decay in 1/s. These five only move and turn a photo,
 # which FFmpeg can do per frame; a scaling motion cannot be (see size_levels).
 MOTIONS = ("none", "drift", "float", "orbit", "shake", "sway", "breathe", "pulse", "beat",
-           "move", "turn", "spin")
+           "move", "turn", "spin", "zoom")
 # Motions that change SIZE. FFmpeg's `scale` freezes its output dimensions at
 # init, so these cannot ride an expression the way position and rotation do:
 # they ride the size ladder, which samples the twin, quantises the tail and
 # holds each size for its window.
-SCALE_MOTIONS = ("breathe", "pulse", "beat")
+SCALE_MOTIONS = ("breathe", "pulse", "beat", "zoom")
 # Motions that travel to an end state and hold it, rather than looping. With a
 # motionDuration they finish at that moment; looping motions settle back to rest
 # instead, because freezing mid-bob (or mid-orbit, off-centre) looks broken.
-ONESHOT_MOTIONS = ("move", "turn", "spin", "drift", "breathe")
+ONESHOT_MOTIONS = ("move", "turn", "spin", "drift", "breathe", "zoom")
 # Motions whose end state the user picks rather than the strength slider.
-TARGET_MOTIONS = ("move", "turn")
+TARGET_MOTIONS = ("move", "turn", "zoom")
 MOTION = {
     "drift": {"dx": 9.0, "dy": 3.0, "rot": 0.0, "speed": 0.0, "decay": 0.0, "scale": 0.0},
     "float": {"dx": 0.7, "dy": 1.6, "rot": 1.2, "speed": 1.1, "decay": 0.0, "scale": 0.0},
@@ -1587,6 +1587,8 @@ MOTION = {
     # moveY / turnTo), so their row is all zeros; spin's rot is degrees/second.
     "move": {"dx": 0.0, "dy": 0.0, "rot": 0.0, "speed": 0.0, "decay": 0.0, "scale": 0.0},
     "turn": {"dx": 0.0, "dy": 0.0, "rot": 0.0, "speed": 0.0, "decay": 0.0, "scale": 0.0},
+    # zoom takes its size from the photo's own `zoomTo`, so this row is zeros too.
+    "zoom": {"dx": 0.0, "dy": 0.0, "rot": 0.0, "speed": 0.0, "decay": 0.0, "scale": 0.0},
     "spin": {"dx": 0.0, "dy": 0.0, "rot": 45.0, "speed": 0.0, "decay": 0.0, "scale": 0.0},
 }
 # Animated looks: how far the colour travels (saturation or brightness
@@ -1610,13 +1612,16 @@ BEAT_PUNCH_MAX = 24
 # The turn a motion reaches at full amplitude — sprite-canvas headroom, the
 # same job ENTRANCE_SPIN does for an entrance.
 MOTION_SPIN = {"drift": 0.0, "float": 1.2, "orbit": 0.0, "shake": 1.8, "sway": 1.5,
-               "move": 0.0, "turn": 180.0, "spin": 180.0}
+               "move": 0.0, "turn": 180.0, "spin": 180.0, "zoom": 0.0}
 MOTION_AMOUNT_MIN, MOTION_AMOUNT_MAX = 0.25, 2.0
 # Bounds of a motion's own duration, in seconds (0 = the rest of the slide).
 MOTION_DURATION_MIN, MOTION_DURATION_MAX = 0.3, 12.0
 # How far a `move` target may travel (% of the frame) and how far a `turn`
 # target may rotate (degrees). Both clamp, neither folds.
 MOVE_RANGE, TURN_RANGE = 60.0, 180.0
+# How far a `zoom` motion may take the photo: 0.4× is a long way out, 2.6× starts
+# cropping hard. A destination of 1.0 means "no zoom" and is not written.
+ZOOM_RANGE_MIN, ZOOM_RANGE_MAX = 0.4, 2.6
 # Seconds of negative an `invert` look lasts on a photo that has no entrance to
 # arrive in, so the flip is always visible.
 INVERT_MIN = 0.45
@@ -2712,6 +2717,14 @@ def photo_state(spec: dict[str, Any], i: int, t: float, lead_in: float = 0.0, as
     # horizontal flop is scaleX negated, a vertical flip is that same negation plus a
     # half turn, which is what `rotate() scale() scaleX()` composes to. Both engines read
     # the same three answers here, so the bar, the preview and the MP4 cannot disagree.
+    # The fix-point last, after every scale has spoken: the anchor is one offset for the
+    # whole life of the photo, not one per lane. `focus_shift()` returns (0, 0) for a photo
+    # nobody aimed, which is what keeps an untouched slide's overlay expressions identical.
+    shift_x, shift_y = focus_shift(spec, i, st, aspect, ratios)
+    if shift_x or shift_y:
+        st = dict(st)
+        st["dx"] += shift_x
+        st["dy"] += shift_y
     if photo_hidden(spec, i):
         st["alpha"] = 0.0
     else:
@@ -2926,6 +2939,75 @@ def photo_turn_to(spec: dict[str, Any], i: int) -> float:
     return max(-TURN_RANGE, min(TURN_RANGE, v))
 
 
+def photo_zoom_to(spec: dict[str, Any], i: int) -> float:
+    """The scale photo i's `zoom` motion ends at, 1.0 = the size it rests at
+    (twin of `photoZoomTo()`). Junk and 1.0 both mean "no destination"."""
+    photos = spec.get("photos") or []
+    raw = photos[i].get("zoomTo") if 0 <= i < len(photos) and isinstance(photos[i], dict) else None
+    try:
+        v = float(raw) if raw is not None and not isinstance(raw, bool) else None
+    except (TypeError, ValueError):
+        v = None
+    if v is None or not math.isfinite(v):
+        return 1.0
+    return max(ZOOM_RANGE_MIN, min(ZOOM_RANGE_MAX, v))
+
+
+def photo_focus(spec: dict[str, Any], i: int) -> tuple[float, float]:
+    """The point of the mat that does NOT move while the photo scales — FotoMagico's
+    fix-point, in percent of the mat (twin of `photoFocus()`).
+
+    A zoom about the centre pushes the edges outward; a zoom about a face keeps the face
+    exactly where it was and lets everything else slide away from it. That is the whole
+    difference between a Ken Burns that looks automated and one that looks aimed, and it is
+    one number, because the compensation is the same term in both engines: an offset of
+    (focus − centre) × (1 − scale).
+    """
+    photos = spec.get("photos") or []
+    photo = photos[i] if 0 <= i < len(photos) and isinstance(photos[i], dict) else {}
+    out: list[float] = []
+    for key in ("fx", "fy"):
+        try:
+            v = float(photo.get(key)) if photo.get(key) is not None and not isinstance(photo.get(key), bool) else 50.0
+        except (TypeError, ValueError):
+            v = 50.0
+        out.append(max(0.0, min(100.0, v)) if math.isfinite(v) else 50.0)
+    return out[0], out[1]
+
+
+def has_focus(spec: dict[str, Any], i: int) -> bool:
+    """Whether this photo asked for an anchor at all. The compensation is skipped
+    entirely at the centre, so an untouched project emits the bytes it always did."""
+    fx, fy = photo_focus(spec, i)
+    return fx != 50.0 or fy != 50.0
+
+
+def focus_shift(spec: dict[str, Any], i: int, st: dict[str, float], aspect: float, ratios=None) -> tuple[float, float]:
+    """The offset that pins the focus point, in % of the frame (twin of `focusShift()`).
+
+    Scaling a box by S about its centre moves a point at local offset d to S·d; to hold
+    that point still the box has to come back by (1 − S)·d. That is this function. It runs
+    once, after every scale in the chain has spoken — the entrance's, the depth push, Ken
+    Burns, the motion's — so the anchor is the same point for the whole life of the photo,
+    which is what makes it a fix-point rather than a parameter.
+    """
+    if not has_focus(spec, i):
+        return 0.0, 0.0
+    pl = placements(spec, aspect, ratios)[i]
+    fx, fy = photo_focus(spec, i)
+    h = _photo_mat_height(spec, i, pl["w"], aspect, ratios)
+    # The box is what moves, so the width scale is the size of the box, not the sign of
+    # the picture inside it: a flop turns the photo about the mat's centre and leaves the
+    # mat where it was, in both engines. On a mirrored photo the anchor is therefore read
+    # on the unmirrored mat — which is what the marker on the stage shows.
+    # Nor a tilt: the correction rides the FRAME's axes, as the overlay's x/y do, so on a
+    # photo mid-spin it only approximates the point that would stay put. Upright — every
+    # photo at rest, and every photo the person aimed — it is exact.
+    sw = st["scale"] * abs(st["scaleX"])
+    return ((fx - 50.0) / 100.0 * pl["w"] * (1.0 - sw),
+            (fy - 50.0) / 100.0 * h * (1.0 - st["scale"]))
+
+
 def motion_spin(spec: dict[str, Any], i: int) -> float:
     """Degrees of sprite-canvas headroom photo i's motion needs — the turn a
     motion reaches at full amplitude, or for `turn` the photo's own target
@@ -3107,6 +3189,13 @@ def add_motion(spec: dict[str, Any], i: int, t: float, st: dict[str, float],
     elif mid == "turn":
         # Turns to the end angle the user picked, from the photo's resting tilt.
         st["rot"] += photo_turn_to(spec, i) * _smoothstep(_clamp01(u / span))
+    elif mid == "zoom":
+        # Grows to the size the user picked and holds it: the authored half of a
+        # pan-and-zoom, whose other half is the fix point (photo_focus). `breathe`
+        # is the same lane with a machine-chosen amplitude; this one is a number
+        # on the photo, and both ride the size ladder because FFmpeg's `scale`
+        # freezes its output dimensions at init.
+        st["scale"] *= 1 + (photo_zoom_to(spec, i) - 1.0) * _smoothstep(_clamp01(u / span))
     elif mid == "spin":
         # Continuous rotation: it turns for `span` seconds and keeps the angle it
         # reached, which is what "spin for three seconds" means. m["rot"] is
@@ -3304,21 +3393,29 @@ def normalize_collage(item: dict[str, Any]) -> dict[str, Any] | None:
             amount = None
         if amount is not None and math.isfinite(amount) and amount > 0:
             entry["motionAmount"] = max(MOTION_AMOUNT_MIN, min(MOTION_AMOUNT_MAX, amount))
-        for key, lo, hi, keep_zero in (("motionDuration", MOTION_DURATION_MIN, MOTION_DURATION_MAX, False),
-                                       ("moveX", -MOVE_RANGE, MOVE_RANGE, True),
-                                       ("moveY", -MOVE_RANGE, MOVE_RANGE, True),
-                                       ("turnTo", -TURN_RANGE, TURN_RANGE, True)):
+        # "Nothing chosen" is a different number for each of these, and it is the one value
+        # that never gets written: no motion, no move, no turn, no destination size, the
+        # centre of the mat. Everything else is a real answer, including the edges — `fx: 0`
+        # is a photo's left edge and `zoomTo: 0.4` is a zoom *out*, which is why the fix
+        # point's sentinel is 50 rather than zero.
+        for key, lo, hi, blank in (("motionDuration", MOTION_DURATION_MIN, MOTION_DURATION_MAX, 0.0),
+                                   ("moveX", -MOVE_RANGE, MOVE_RANGE, 0.0),
+                                   ("moveY", -MOVE_RANGE, MOVE_RANGE, 0.0),
+                                   ("turnTo", -TURN_RANGE, TURN_RANGE, 0.0),
+                                   ("zoomTo", ZOOM_RANGE_MIN, ZOOM_RANGE_MAX, 0.0),
+                                   ("fx", 0.0, 100.0, 50.0),
+                                   ("fy", 0.0, 100.0, 50.0)):
             raw_v = p.get(key)
             try:
                 v = float(raw_v) if raw_v is not None and not isinstance(raw_v, bool) else None
             except (TypeError, ValueError):
                 v = None
-            if v is None or not math.isfinite(v):
+            if v is None or not math.isfinite(v) or v == blank:
                 continue
-            if not keep_zero and v <= 0:
-                continue
-            if keep_zero and v == 0:
-                continue
+            if key == "zoomTo" and v == 1.0:
+                continue            # …and so is the size the photo already rests at
+            if key == "motionDuration" and v < MOTION_DURATION_MIN:
+                continue            # a duration has no negative meaning, unlike the three above
             entry[key] = max(lo, min(hi, v))
         # The arrival's clock. A curve nobody chose and two delays nobody typed are not
         # written at all, so an untouched slide normalises to the fields it always had
@@ -4481,8 +4578,19 @@ def collage_graph(item: dict[str, Any], width: int, height: int, fps: float,
             lines.append(f"[sp{i}f]scale=w='{w_expr}':h='{h_expr}':eval=frame,format=rgba,"
                          f"pad={max_w}:{max_h}:(ow-iw)/2:(oh-ih)/2:color=black@0.0:eval=frame"
                          f"{rot_seg}[lv{i}_compact];")
-            x_expr = f"{_n(ax_px - max_w / 2)}{ex_x}{extra_x}{mo_x}"
-            y_expr = f"{_n(ay_px - max_h / 2)}{fall}{ex_y}{extra_y}{mo_y}"
+            # …and the same fix point, but as an expression: in this variant ONE sprite
+            # is re-scaled every frame, so its size is a term rather than a literal, and the
+            # correction has to follow it. `cw - (w_expr)` is the size the ladder took off,
+            # which is exactly what (1 − W/cw) means.
+            focus_x = focus_y = ""
+            if has_focus(spec, i):
+                ffx, ffy = photo_focus(spec, i)
+                if ffx != 50.0:
+                    focus_x = f"+{_n((ffx - 50.0) / 100.0 * mat_w / (cw or 1))}*({cw}-({w_expr}))"
+                if ffy != 50.0:
+                    focus_y = f"+{_n((ffy - 50.0) / 100.0 * mat_h / (ch or 1))}*({ch}-({h_expr}))"
+            x_expr = f"{_n(ax_px - max_w / 2)}{focus_x}{ex_x}{extra_x}{mo_x}"
+            y_expr = f"{_n(ay_px - max_h / 2)}{focus_y}{fall}{ex_y}{extra_y}{mo_y}"
             visible = enable_expr([[max(0.0, t0 - 0.003), None if t_end is None else t_end + 0.003]])
             lines.append(f"[{prev}][lv{i}_compact]overlay=x='{x_expr}':y='{y_expr}'{visible}{off}[o{i}];")
             prev = f"o{i}"
@@ -4505,8 +4613,19 @@ def collage_graph(item: dict[str, Any], width: int, height: int, fps: float,
             # the final level closes photo i's chain, so its output keeps the
             # short label the camera/caption chains consume
             out = f"o{i}" if is_last else f"o{i}_{k}"
-            x_expr = f"{_n(ax_px - W / 2)}{ex_x}{extra_x}{mo_x}"
-            y_expr = f"{_n(ay_px - H / 2)}{fall}{ex_y}{extra_y}{mo_y}"
+            # The fix point, level by level: a fraction of the MAT (mat_w / mat_h are its
+            # pixels; the canvas around them is shadow and turn headroom, not the aim).
+            # The anchor above keeps the canvas CENTRE on
+            # the placement; a photo that was aimed at keeps some other point of the mat
+            # there instead, and because this ladder holds one literal size per level, the
+            # correction is a number here rather than an expression — exact, not sampled.
+            focus_x = focus_y = 0.0
+            if has_focus(spec, i):
+                ffx, ffy = photo_focus(spec, i)
+                focus_x = (ffx - 50.0) / 100.0 * mat_w * (1.0 - (W / cw if cw else 1.0))
+                focus_y = (ffy - 50.0) / 100.0 * mat_h * (1.0 - (H / ch if ch else 1.0))
+            x_expr = f"{_n(ax_px - W / 2 + focus_x)}{ex_x}{extra_x}{mo_x}"
+            y_expr = f"{_n(ay_px - H / 2 + focus_y)}{fall}{ex_y}{extra_y}{mo_y}"
             enable = enable_expr(windows)
             # The reveal mask, with this level's step of the sweep baked in. It
             # rides on the sprite's own box — the same box the preview masks —

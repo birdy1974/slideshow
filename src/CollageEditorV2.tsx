@@ -28,6 +28,7 @@ import {
   exitFlyLength, exitSpeed, hash01, photoAnim, photoDelay, photoFrame, photoHidden,
   cleanCaption, photoCaption, photoLand, photoLeave, photoLocked, photoMirror, photoOpacity, photoSwitchState, photoTilt,
   photoUntil, photoWindow, photoCurve, moveSpan, entranceClock,
+  photoZoomTo, photoFocus, hasFocus, ZOOM_RANGE_MIN, ZOOM_RANGE_MAX,
   COLLAGE_CURVES, COLLAGE_CURVE_LABELS, MOVE_DELAY_MAX, type CollageCurve,
 } from './collageCore'
 import type { MediaItem } from './mediaItem'
@@ -207,6 +208,10 @@ export function CollageEditorV2({
           {/* ------------------------------------------------------------ 1 · the picture */}
           <div className="cv2-stage">
             <CollageSlideStage item={{ ...item, duration: total }} playing showPlaybackControls
+                             onFocusTarget={(index, fx, fy) => {
+                               setField(index, 'fx', Math.round(fx) === 50 ? undefined : Math.round(fx))
+                               setField(index, 'fy', Math.round(fy) === 50 ? undefined : Math.round(fy))
+                             }}
                                selectedIndices={selected}
                                onSelectPhoto={(i, additive) => setSelected(nextSelection(selected, i, additive ? 'toggle' : 'single', photos.length))}
                                onMovePhoto={(i, cx, cy) => { setField(i, 'cx', Math.round(cx * 10) / 10); setField(i, 'cy', Math.round(cy * 10) / 10) }}
@@ -306,6 +311,40 @@ export function CollageEditorV2({
                     return fly < ent - 0.005
                       ? `moves ${head.toFixed(2)}→${(head + fly).toFixed(2)}s of its ${ent.toFixed(2)}s window`
                       : `${ent.toFixed(2)}s of moving · ${COLLAGE_CURVE_LABELS[photoCurve(spec, lead)].toLowerCase()}`
+                  })()}</span>
+                </div>
+
+                {/* A3 — where a zoom ends, and what it is aimed at. Both are the photo's own
+                    numbers: the render rides them on the same size ladder a breathe uses, and
+                    the marker on the preview above is the same point. */}
+                <div className="cv2-row">
+                  <span className="cv2-lab">Zoom</span>
+                  <label title="The size this photo ends at, as a share of the size it rests at. It holds that size once it gets there — the zoom half of a pan-and-zoom">
+                    <small>to</small>
+                    <input type="number" min={Math.round(ZOOM_RANGE_MIN * 100)} max={Math.round(ZOOM_RANGE_MAX * 100)} step={5}
+                           value={Math.round(photoZoomTo(spec, lead) * 100)}
+                           onChange={event => setField(lead, 'zoomTo', event.target.value === '' ? undefined : Number(event.target.value) / 100)}/>
+                    <b>%</b>
+                  </label>
+                  {(['x', 'y'] as const).map(axis => {
+                    const at = photoFocus(spec, lead)
+                    const field = axis === 'x' ? 'fx' : 'fy'
+                    return <label key={axis} title={axis === 'x'
+                      ? 'The fix point across the photo: the part of the picture that stays where it is while it grows. 50 is the centre, which is no aim at all. Drag the crosshair on the preview to set it'
+                      : 'The same, down the photo: 0 is its top edge, 100 its bottom'}>
+                      <small>aim {axis}</small>
+                      <input type="number" min={0} max={100} step={5} value={Math.round(at[axis === 'x' ? 0 : 1])}
+                             onChange={event => setField(lead, field, event.target.value === '' ? undefined : Number(event.target.value))}/>
+                      <b>%</b>
+                    </label>
+                  })}
+                  {hasFocus(spec, lead) && <button type="button" className="cv2-unset"
+                    title="Back to the centre — an unaimed zoom"><RotateCcw size={12}/> centre</button>}
+                  <span className="cv2-note">{(() => {
+                    const to = photoZoomTo(spec, lead)
+                    const [fx, fy] = photoFocus(spec, lead)
+                    if (to === 1 && fx === 50 && fy === 50) return 'no size picked · the motion picker’s “Zoom to…” uses this'
+                    return `about ${Math.round(fx)}% across, ${Math.round(fy)}% down${to === 1 ? ' · nothing grows, so nothing moves' : ''}`
                   })()}</span>
                 </div>
 

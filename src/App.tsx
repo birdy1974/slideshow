@@ -15,7 +15,7 @@ import {
 import type { EtaSample, JobKind, RenderRate } from './renderEstimate'
 import type { MediaItem } from './mediaItem'
 import { animHasDirection, animLabelOf, animSpeed, ANIM_FAMILIES, COLLAGE_GEOM_CHOICES,
-  COLLAGE_LOOK_ENTRANCE_CHOICES, collageAnimRows, collageShuffle, COLLAGE_EXIT_ROWS, animHintOf, exitChoice, entranceLength, COLLAGE_REVEAL_CHOICES, COLLAGE_REVEAL_GEOM, isCollageReveal, revealMaskStyle, MAX_COLLAGE_PHOTOS, MOTION_AMOUNT_MAX, MOTION_AMOUNT_MIN, MOTION_DURATION_MAX, MOTION_DURATION_MIN, MOVE_RANGE, TURN_RANGE, COLLAGE_LOOK_ANIMS, COLLAGE_TARGET_MOTIONS, COLLAGE_TEMPLATES, bgBlurCssPx, bgFitStyle, cameraState, collageDuration, collageTemplate, defaultDelay, arrangementSlots, exitSpeed, exitTotal, frameBorderFrac, frameClipPath, freeDragCenter, freeFromDisplayed, matFilterCss, matHeight, normalizeCollage, photoDelay, photoFrame, photoShape, photoSize, photoStart, photoState, photoAnim, photoAspect, photoLookAnim, photoLookState, photoMatHeight, photoMotion, photoMove, photoTilt, photoTurnTo, pinAnchor, placements, pointerAngle, rotateDragTilt, rotateKnobLift, scaleAllPhotoSizes, selectionAfterMove, selectionAfterRemove, setPhotoRot, setPhotoSize, slideLocalBeats, type CollageAnim, type CollageAnimFamily, type CollageAnimation,
+  COLLAGE_LOOK_ENTRANCE_CHOICES, collageAnimRows, collageShuffle, COLLAGE_EXIT_ROWS, animHintOf, exitChoice, entranceLength, COLLAGE_REVEAL_CHOICES, COLLAGE_REVEAL_GEOM, isCollageReveal, revealMaskStyle, MAX_COLLAGE_PHOTOS, MOTION_AMOUNT_MAX, MOTION_AMOUNT_MIN, MOTION_DURATION_MAX, MOTION_DURATION_MIN, MOVE_RANGE, TURN_RANGE, ZOOM_RANGE_MIN, ZOOM_RANGE_MAX, FOCUS_DEFAULT, COLLAGE_LOOK_ANIMS, COLLAGE_TARGET_MOTIONS, COLLAGE_SCALE_MOTIONS, COLLAGE_TEMPLATES, bgBlurCssPx, bgFitStyle, cameraState, collageDuration, collageTemplate, defaultDelay, arrangementSlots, exitSpeed, exitTotal, frameBorderFrac, frameClipPath, freeDragCenter, freeFromDisplayed, matFilterCss, matHeight, normalizeCollage, photoDelay, photoFrame, photoShape, photoSize, photoStart, photoState, photoAnim, photoAspect, photoLookAnim, photoLookState, photoMatHeight, photoMotion, photoMove, photoTilt, photoTurnTo, photoZoomTo, photoFocus, hasFocus, focusShift, pinAnchor, placements, pointerAngle, rotateDragTilt, rotateKnobLift, scaleAllPhotoSizes, selectionAfterMove, selectionAfterRemove, setPhotoRot, setPhotoSize, slideLocalBeats, type CollageAnim, type CollageAnimFamily, type CollageAnimation,
   captionFontFamily, captionLayout, COLLAGE_BG_FITS, photoCaption, type CollageCaption, type CollageBgFit, type CollageExit, type CollageFrameShape, type CollageLookAnim, type CollageMotion, type CollagePhoto, type CollageShape, type CollageSpec, type CollageStickers } from './collageCore'
 import { MovieEditor, movieIsTrimmed, movieKeptLabel } from './MovieEditor'
 import { CollageEditorV2 } from './CollageEditorV2'
@@ -3474,7 +3474,8 @@ function matRadiusCss (fr: { shape: string; radius?: number }): string {
  *  and `onRotatePhoto` (Free: drag the knob on the selected mat to turn it) —
  *  both write the same numbers the render reads (`cx`/`cy`/`rot`), so a hand
  *  arrangement on the preview is what the MP4 shows. */
-function CollagePhotos({ item, clock, onMovePhoto, onRotatePhoto, onMoveTarget, onTurnTarget, showMotionTarget, selectedIndex, selectedIndices, onSelectPhoto }: { item: MediaItem; clock: ReturnType<typeof useMotionClock>; onMovePhoto?: (index: number, cx: number, cy: number) => void; onRotatePhoto?: (index: number, degrees: number) => void; onMoveTarget?: (index: number, x: number, y: number) => void; onTurnTarget?: (index: number, degrees: number) => void; showMotionTarget?: boolean; selectedIndex?: number | null; selectedIndices?: number[]; onSelectPhoto?: (index: number, additive: boolean) => void }) {
+function CollagePhotos({ item, clock, onMovePhoto, onRotatePhoto, onMoveTarget, onTurnTarget, onFocusTarget, showMotionTarget, selectedIndex, selectedIndices, onSelectPhoto }: { item: MediaItem; clock: ReturnType<typeof useMotionClock>; onMovePhoto?: (index: number, cx: number, cy: number) => void; onRotatePhoto?: (index: number, degrees: number) => void; onMoveTarget?: (index: number, x: number, y: number) => void; onTurnTarget?: (index: number, degrees: number) => void,
+  onFocusTarget?: (index: number, fx: number, fy: number) => void; showMotionTarget?: boolean; selectedIndex?: number | null; selectedIndices?: number[]; onSelectPhoto?: (index: number, additive: boolean) => void }) {
   const hostRef = useRef<HTMLDivElement | null>(null)
   const layerRef = useRef<HTMLDivElement | null>(null)
   const camRef = useRef<HTMLDivElement | null>(null)
@@ -3487,6 +3488,12 @@ function CollagePhotos({ item, clock, onMovePhoto, onRotatePhoto, onMoveTarget, 
   const targetDragRef = useRef<{ pointerId: number; index: number; startX: number; startY: number; x: number; y: number } | null>(null)
   const turnHandleRef = useRef<HTMLButtonElement | null>(null)
   const turnDragRef = useRef<{ pointerId: number; index: number; startAngle: number; startTurn: number } | null>(null)
+  // The fix point of the lead photo: a marker on the point of the picture a zoom holds still,
+  // and the drag that moves it. Its place is written by the same per-frame pass that places
+  // the rings, because that is the only place that knows the photo's scale this frame.
+  const focusMarkRef = useRef<HTMLButtonElement | null>(null)
+  const focusDragRef = useRef<{ pointerId: number; index: number; startX: number; startY: number; fx: number; fy: number; perPx: number; w: number; h: number } | null>(null)
+  const camZRef = useRef(1)
   const ringRefs = useRef<(HTMLDivElement | null)[]>([])
   // The 1920×1080 layer is scaled down to the host; the rotate knob counters
   // that scale so it stays the same size on screen whatever the stage width.
@@ -3642,10 +3649,19 @@ function CollagePhotos({ item, clock, onMovePhoto, onRotatePhoto, onMoveTarget, 
   // `move` travels to (draggable, because that is how you pick it) or turned to
   // the angle `turn` reaches. The ghost is drawn from the photo's RESTING place,
   // not from its animated one — the end state does not depend on the playhead.
-  const targetKind: 'move' | 'turn' | null = showMotionTarget && spec && selectIndex !== null
+  const targetKind: 'move' | 'turn' | 'zoom' | null = showMotionTarget && spec && selectIndex !== null
     ? photoMotion(spec, selectIndex).id === 'move' ? 'move'
-      : photoMotion(spec, selectIndex).id === 'turn' ? 'turn' : null
+      : photoMotion(spec, selectIndex).id === 'turn' ? 'turn'
+        : photoMotion(spec, selectIndex).id === 'zoom' ? 'zoom' : null
     : null
+  // The marker belongs to the photo the panel reads its numbers from, and only where aiming
+  // could change anything: a size the person picked, a Ken Burns, a breathing motion. Elsewhere
+  // it would be a handle with nothing to drag.
+  const leadMotion = spec && selectIndex !== null ? photoMotion(spec, selectIndex).id : 'none'
+  const focusIndex = spec && selectIndex !== null && onFocusTarget
+    && (leadMotion === 'zoom' || (COLLAGE_SCALE_MOTIONS as string[]).includes(leadMotion)
+      || spec.kenBurns === true || spec.photos?.[selectIndex]?.kenBurns === true)
+    ? selectIndex : null
 
   useEffect(() => {
     if (!spec) return
@@ -3670,6 +3686,7 @@ function CollagePhotos({ item, clock, onMovePhoto, onRotatePhoto, onMoveTarget, 
       // Virtual camera over the whole scene (background + photos): the same
       // window maths the render's crop/zoompan chain uses.
       const cs = cameraState(spec, t, 0, aspect, ratios)
+      camZRef.current = cs.z
       if (camRef.current) {
         camRef.current.style.transform = `translate(${((50 - cs.cx) * cs.z).toFixed(3)}%, ${((50 - cs.cy) * cs.z).toFixed(3)}%) scale(${cs.z.toFixed(5)})`
       }
@@ -3744,10 +3761,15 @@ function CollagePhotos({ item, clock, onMovePhoto, onRotatePhoto, onMoveTarget, 
         const tx = g.ax + mv.x / 100 * FRAME_W
         const ty = g.ay + mv.y / 100 * FRAME_H
         const angle = g.rot + (targetKind === 'turn' ? photoTurnTo(spec, selectIndex) : 0)
-        ghost.style.left = `${tx.toFixed(2)}px`
-        ghost.style.top = `${ty.toFixed(2)}px`
-        ghost.style.width = `${g.wPx.toFixed(2)}px`
-        ghost.style.height = `${g.matH.toFixed(2)}px`
+        // A `zoom` ends at a SIZE, so its ghost is the same box grown about the point the
+        // photo is aimed at — the box's centre moves by exactly the (1 − S)·d the render
+        // moves the photo by, which is what makes the dashed box and the MP4 agree.
+        const zs = targetKind === 'zoom' ? photoZoomTo(spec, selectIndex) : 1
+        const [zfx, zfy] = targetKind === 'zoom' ? photoFocus(spec, selectIndex) : [FOCUS_DEFAULT, FOCUS_DEFAULT]
+        ghost.style.left = `${(tx + (zfx - FOCUS_DEFAULT) / 100 * g.wPx * (1 - zs)).toFixed(2)}px`
+        ghost.style.top = `${(ty + (zfy - FOCUS_DEFAULT) / 100 * g.matH * (1 - zs)).toFixed(2)}px`
+        ghost.style.width = `${(g.wPx * zs).toFixed(2)}px`
+        ghost.style.height = `${(g.matH * zs).toFixed(2)}px`
         ghost.style.borderWidth = `${Math.max(1.5, 2 / k).toFixed(2)}px`
         ghost.style.borderRadius = matRadiusCss(g.fr)
         // A photo that hangs from a pin turns around its top edge, so its ghost
@@ -3755,6 +3777,22 @@ function CollagePhotos({ item, clock, onMovePhoto, onRotatePhoto, onMoveTarget, 
         ghost.style.transformOrigin = g.pin ? '50% 0' : '50% 50%'
         ghost.style.transform = `translate(-50%, ${g.pin ? '0' : '-50%'}) rotate(${angle.toFixed(3)}deg)`
         ghost.style.filter = `drop-shadow(0 0 ${(3 / k).toFixed(2)}px #000e)`
+      }
+      // The fix point: a marker on the part of the picture that stays put while the photo
+      // grows. It rides the mat's TRAVEL — the entrance, a `move`, the depth push — but not the
+      // anchor's own compensation, because compensation is precisely what cancels at that
+      // point: the marker sits where the pin promises the picture will stay, frame after frame.
+      const mark = focusMarkRef.current
+      if (mark && focusIndex !== null && geo[focusIndex]) {
+        const g = geo[focusIndex]
+        const st = photoState(spec, focusIndex, t, 0, aspect, ratios)
+        const [shx, shy] = focusShift(spec, focusIndex, st, aspect, ratios)
+        const [fxp, fyp] = photoFocus(spec, focusIndex)
+        const k = Math.max(0.05, layerScaleRef.current * cs.z)
+        mark.style.left = `${(g.ax + (st.dx - shx) / 100 * FRAME_W + (fxp - FOCUS_DEFAULT) / 100 * g.wPx).toFixed(2)}px`
+        mark.style.top = `${(g.ay + (st.dy - shy) / 100 * FRAME_H + (fyp - FOCUS_DEFAULT) / 100 * g.matH).toFixed(2)}px`
+        mark.style.transform = `translate(-50%, -50%) scale(${(1 / k).toFixed(4)})`
+        mark.style.opacity = String(Math.max(0.6, st.alpha))
       }
       // The knob that turns the ghost: it hangs off the end state's top edge and
       // swings around the same anchor the photo itself turns around.
@@ -4016,6 +4054,50 @@ function CollagePhotos({ item, clock, onMovePhoto, onRotatePhoto, onMoveTarget, 
               Math.max(-MOVE_RANGE, Math.min(MOVE_RANGE, mv.x + dx)),
               Math.max(-MOVE_RANGE, Math.min(MOVE_RANGE, mv.y + dy)))
           }}><Move size={13} /></button>}
+        {focusIndex !== null && spec && <button type="button" ref={focusMarkRef} className="collage-focus-mark"
+          style={{ left: -9999, top: -9999 }}
+          title={`The fix point of photo ${focusIndex + 1}: the part of the picture that stays where it is while the photo grows. Drag it, or nudge it with the arrows (Shift in 5s)`}
+          aria-label={`Fix point of photo ${focusIndex + 1}`}
+          onClick={e => e.stopPropagation()}
+          onPointerDown={e => {
+            if (e.button !== 0 || !hostRef.current || !geo[focusIndex]) return
+            const rect = hostRef.current.getBoundingClientRect()
+            if (!(rect.width > 0)) return
+            const g = geo[focusIndex]
+            const now = clock.now()
+            const st = photoState(spec, focusIndex, now, 0, FRAME_W / FRAME_H, ratios)
+            const [fxp, fyp] = photoFocus(spec, focusIndex)
+            // screen px per mat px: the stage's scale, the camera, and the photo's own size
+            const perPx = rect.width / FRAME_W * Math.max(0.05, camZRef.current) * Math.max(0.05, st.scale * Math.abs(st.scaleX))
+            e.preventDefault(); e.stopPropagation()
+            e.currentTarget.setPointerCapture(e.pointerId)
+            focusDragRef.current = { pointerId: e.pointerId, index: focusIndex, startX: e.clientX, startY: e.clientY,
+              fx: fxp, fy: fyp, perPx, w: g.wPx, h: g.matH }
+          }}
+          onPointerMove={e => {
+            const drag = focusDragRef.current
+            if (!drag || drag.pointerId !== e.pointerId) return
+            const step = e.shiftKey ? 5 : 1
+            const snap = (v: number) => Math.max(0, Math.min(100, Math.round(v / step) * step))
+            onFocusTarget?.(drag.index, snap(drag.fx + (e.clientX - drag.startX) / drag.perPx / drag.w * 100),
+              snap(drag.fy + (e.clientY - drag.startY) / drag.perPx / drag.h * 100))
+          }}
+          onPointerUp={e => {
+            if (focusDragRef.current?.pointerId !== e.pointerId) return
+            focusDragRef.current = null
+            if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId)
+          }}
+          onPointerCancel={e => { if (focusDragRef.current?.pointerId === e.pointerId) focusDragRef.current = null }}
+          onLostPointerCapture={e => { if (focusDragRef.current?.pointerId === e.pointerId) focusDragRef.current = null }}
+          onKeyDown={e => {
+            const dx = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0
+            const dy = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0
+            if (!dx && !dy) return
+            e.preventDefault(); e.stopPropagation()
+            const [fxp, fyp] = photoFocus(spec, focusIndex)
+            const by = e.shiftKey ? 5 : 1
+            onFocusTarget?.(focusIndex, Math.max(0, Math.min(100, fxp + dx * by)), Math.max(0, Math.min(100, fyp + dy * by)))
+          }}><span className="collage-focus-cross" /><span className="collage-focus-dot" /></button>}
         {targetKind === 'turn' && onTurnTarget && selectIndex !== null && spec && <button type="button" ref={turnHandleRef}
           className="collage-turn-handle" style={{ left: -9999, top: -9999 }}
           title={`The angle photo ${selectIndex + 1} turns to: drag around it (Shift snaps to 15°), or use ← → for 1° steps`}
@@ -4064,7 +4146,8 @@ function CollagePhotos({ item, clock, onMovePhoto, onRotatePhoto, onMoveTarget, 
  *  the new result shows in place — paused exactly where you were, playing on
  *  from there. The transport controls and the timeline bar below the editor
  *  preview are how you go back to the first photo on purpose. */
-export function CollageSlideStage({ item, defaults, playing = true, showPlaybackControls = false, onMovePhoto, onRotatePhoto, onMoveTarget, onTurnTarget, showMotionTarget, selectedIndex, selectedIndices, onSelectPhoto }: { item: MediaItem; defaults?: Partial<CaptionDefaults> | null; playing?: boolean; showPlaybackControls?: boolean; onMovePhoto?: (index: number, cx: number, cy: number) => void; onRotatePhoto?: (index: number, degrees: number) => void; onMoveTarget?: (index: number, x: number, y: number) => void; onTurnTarget?: (index: number, degrees: number) => void; showMotionTarget?: boolean; selectedIndex?: number | null; selectedIndices?: number[]; onSelectPhoto?: (index: number, additive: boolean) => void }) {
+export function CollageSlideStage({ item, defaults, playing = true, showPlaybackControls = false, onMovePhoto, onRotatePhoto, onMoveTarget, onTurnTarget, onFocusTarget, showMotionTarget, selectedIndex, selectedIndices, onSelectPhoto }: { item: MediaItem; defaults?: Partial<CaptionDefaults> | null; playing?: boolean; showPlaybackControls?: boolean; onMovePhoto?: (index: number, cx: number, cy: number) => void; onRotatePhoto?: (index: number, degrees: number) => void; onMoveTarget?: (index: number, x: number, y: number) => void; onTurnTarget?: (index: number, degrees: number) => void,
+  onFocusTarget?: (index: number, fx: number, fy: number) => void; showMotionTarget?: boolean; selectedIndex?: number | null; selectedIndices?: number[]; onSelectPhoto?: (index: number, additive: boolean) => void }) {
   const [editorPlaying, setEditorPlaying] = useState(true)
   const [editorRate, setEditorRate] = useState(1)
   const clock = useMotionClock(
@@ -4099,7 +4182,7 @@ export function CollageSlideStage({ item, defaults, playing = true, showPlayback
     clock.seek(0)
   }
   return <>
-    <CollagePhotos item={item} clock={clock} onMovePhoto={onMovePhoto} onRotatePhoto={onRotatePhoto} onMoveTarget={onMoveTarget} onTurnTarget={onTurnTarget} showMotionTarget={showMotionTarget} selectedIndex={selectedIndex} selectedIndices={selectedIndices} onSelectPhoto={onSelectPhoto} />
+    <CollagePhotos item={item} clock={clock} onMovePhoto={onMovePhoto} onRotatePhoto={onRotatePhoto} onMoveTarget={onMoveTarget} onTurnTarget={onTurnTarget} onFocusTarget={onFocusTarget} showMotionTarget={showMotionTarget} selectedIndex={selectedIndex} selectedIndices={selectedIndices} onSelectPhoto={onSelectPhoto} />
     <CaptionStage className={onMovePhoto ? 'collage-caption-stage' : ''} input={input} clock={clock}
       karaoke={sanitizeKaraoke(item.karaoke, tokenize(item.text || '').length)}/>
     {showPlaybackControls && <div className="collage-preview-controls" role="group" aria-label="Photo animation preview controls">
@@ -4679,6 +4762,7 @@ const COLLAGE_MOTIONS_UI: { id: CollageMotion; label: string; hint: string; grou
   { id: 'breathe', label: 'Breathe', hint: 'A slow zoom of its own — Ken Burns for this photo alone, without the pan', group: 'scale' },
   { id: 'move', label: 'Move to…', hint: 'It travels to an end position you pick — drag the dashed box on the preview — and stays there', group: 'target' },
   { id: 'turn', label: 'Turn to…', hint: 'It turns to an end angle you pick, from its resting tilt, and stays there', group: 'target' },
+  { id: 'zoom', label: 'Zoom to…', hint: 'It grows to a size you pick and holds it — a Ken Burns of your own, about the point you aim at', group: 'scale' },
   { id: 'spin', label: 'Spin', hint: 'It keeps turning at a steady rate — give it a duration and it holds the angle it reached', group: 'target' },
 ]
 /** Headings of the motion picker's groups, in the order they are shown. */
@@ -4889,6 +4973,28 @@ function CollageEditor({ item, isNew = false, stacked = false, livePatch, onSave
   /** A motion's own duration or target: how long it plays, where it ends up,
    *  what angle it turns to. 0 (or empty) drops the field, which is the default
    *  — the rest of the slide, and no travel of its own. */
+  const setPhotoZoomField = (index: number, field: 'zoomTo' | 'fx' | 'fy', value: number | undefined) => forSelected(index, photo => setSpec({
+    photos: photosNow().map((p, i) => {
+      if (i !== photo) return p
+      const next: CollagePhoto = { ...p }
+      if (value === undefined || !Number.isFinite(value)) delete next[field]
+      else (next as unknown as Record<string, unknown>)[field] = Math.round(value * (field === 'zoomTo' ? 1000 : 10)) / (field === 'zoomTo' ? 1000 : 10)
+      return next
+    }),
+  }))
+  /** Both halves of the fix point at once — what a drag on the stage's marker writes. Leaving
+   *  the centre is what removes the field, so an aimed photo and an unaimed one differ. */
+  const setPhotoFocus = (index: number, fx: number, fy: number) => forSelected(index, photo => setSpec({
+    photos: photosNow().map((p, i) => {
+      if (i !== photo) return p
+      const next: CollagePhoto = { ...p }
+      if (Math.round(fx) === 50) delete next.fx
+      else next.fx = Math.round(fx)
+      if (Math.round(fy) === 50) delete next.fy
+      else next.fy = Math.round(fy)
+      return next
+    }),
+  }))
   const setPhotoMotionField = (index: number, field: 'motionDuration' | 'moveX' | 'moveY' | 'turnTo', value: number | undefined) => forSelected(index, photo => setSpec({
     photos: photosNow().map((p, i) => {
       if (i !== photo) return p
@@ -5219,7 +5325,7 @@ function CollageEditor({ item, isNew = false, stacked = false, livePatch, onSave
             placePhotoAt(dragChip, at.x, at.y)
             setDragChip(null); setDragOverChip(null); setDropAt(null)
           }}>
-          <CollageSlideStage item={item} showPlaybackControls onMovePhoto={freeLayout ? moveFreePhoto : undefined} onRotatePhoto={freeLayout ? rotateFreePhoto : undefined} onMoveTarget={movePhotoTarget} onTurnTarget={turnPhotoTarget} showMotionTarget selectedIndex={selectedPhoto} selectedIndices={photoSelection} onSelectPhoto={(i, additive) => setPhotoSelection(nextSelection(photoSelection, i, additive ? 'toggle' : 'single', photos.length))} />
+          <CollageSlideStage item={item} showPlaybackControls onMovePhoto={freeLayout ? moveFreePhoto : undefined} onRotatePhoto={freeLayout ? rotateFreePhoto : undefined} onMoveTarget={movePhotoTarget} onTurnTarget={turnPhotoTarget} onFocusTarget={setPhotoFocus} showMotionTarget selectedIndex={selectedPhoto} selectedIndices={photoSelection} onSelectPhoto={(i, additive) => setPhotoSelection(nextSelection(photoSelection, i, additive ? 'toggle' : 'single', photos.length))} />
           {photos.length === 0 && <div className="collage-empty"><ImageIcon size={26}/><span>No photos yet — pick some from the library</span><button type="button" className="btn dark" onClick={onPickPhotos}><Plus size={14}/> Add photos…</button></div>}
           {dropAt && dragChip !== null && photos[dragChip] && shownPlacements[dragChip] && (() => {
             // Ghost of the mat at the drop point — the size and tilt it will
@@ -5344,6 +5450,34 @@ function CollageEditor({ item, isNew = false, stacked = false, livePatch, onSave
                 <b>%</b>
               </label>
             </>}
+            {photoMotion(spec, selectedPhoto).id === 'zoom' && <label className="collage-lane-num" title="How big it ends: 100% is the size it rests at. The photo holds that size for the rest of its life, and the marker on the preview shows which part of it stays put">
+              <span>end size</span>
+              <input type="number" min={Math.round(ZOOM_RANGE_MIN * 100)} max={Math.round(ZOOM_RANGE_MAX * 100)} step={5}
+                value={Math.round(photoZoomTo(spec, selectedPhoto) * 100)}
+                aria-label={`End size of photo ${selectedPhoto + 1}, as a percent of the size it rests at`}
+                onChange={e => setPhotoZoomField(selectedPhoto, 'zoomTo', e.target.value === '' ? undefined : Number(e.target.value) / 100)} />
+              <b>%</b>
+            </label>}
+            {(photoMotion(spec, selectedPhoto).id === 'zoom' || photoMotion(spec, selectedPhoto).id === 'breathe' || photoMotion(spec, selectedPhoto).id === 'pulse' || photoMotion(spec, selectedPhoto).id === 'beat' || photos[selectedPhoto].kenBurns === true || spec.kenBurns === true) && <label className="collage-lane-num" title="The fix point: the part of the picture that stays where it is while the photo grows. Drag the marker on the preview to aim it; 50/50 is the centre, which is what a zoom does by default">
+              <span>aim x</span>
+              <input type="number" min={0} max={100} step={5}
+                value={Math.round(photoFocus(spec, selectedPhoto)[0])}
+                aria-label={`Fix point x of photo ${selectedPhoto + 1}, percent across`}
+                onChange={e => setPhotoZoomField(selectedPhoto, 'fx', e.target.value === '' ? undefined : Number(e.target.value))} />
+              <b>%</b>
+            </label>}
+            {(photoMotion(spec, selectedPhoto).id === 'zoom' || photoMotion(spec, selectedPhoto).id === 'breathe' || photoMotion(spec, selectedPhoto).id === 'pulse' || photoMotion(spec, selectedPhoto).id === 'beat' || photos[selectedPhoto].kenBurns === true || spec.kenBurns === true) && <span className="collage-lane-num">
+              <label title="The same, down the photo: 0 is its top edge, 100 its bottom">
+                <span>aim y</span>
+                <input type="number" min={0} max={100} step={5}
+                  value={Math.round(photoFocus(spec, selectedPhoto)[1])}
+                  aria-label={`Fix point y of photo ${selectedPhoto + 1}, percent down`}
+                  onChange={e => setPhotoZoomField(selectedPhoto, 'fy', e.target.value === '' ? undefined : Number(e.target.value))} />
+                <b>%</b>
+              </label>
+              {hasFocus(spec, selectedPhoto) && <button type="button" className="btn soft tiny" title="Back to the centre, which is no fix point at all"
+                onClick={() => { setPhotoZoomField(selectedPhoto, 'fx', undefined); setPhotoZoomField(selectedPhoto, 'fy', undefined) }}><RotateCcw size={12} /> centre</button>}
+            </span>}
             {photoMotion(spec, selectedPhoto).id === 'turn' && <label className="collage-lane-num" title="The angle it turns to, clockwise from its resting tilt. The dashed box on the preview shows the photo at that angle.">
               <span>end angle</span>
               <input type="number" min={-TURN_RANGE} max={TURN_RANGE} step={1}
@@ -5378,7 +5512,7 @@ function CollageEditor({ item, isNew = false, stacked = false, livePatch, onSave
             onDragOver={e => { e.preventDefault(); setDragOverChip(i) }}
             onDrop={e => { e.preventDefault(); dropChip(i) }}
             onClick={e => pickPhoto(i, e)}
-            title={`${photo.name || photo.path} — click to select it (the preview rings it and its size${freeLayout ? ', tilt' : ''} and motion controls appear below), drag to reorder, or drop it on the preview to place it yourself${hasPhotoLanes(photo) ? `. Its own lanes: ${[photo.anim ? `entrance ${photo.anim}` : '', photo.motion ? `motion ${photo.motion}${photo.motion === 'move' && (photo.moveX || photo.moveY) ? ` to ${photo.moveX ?? 0}%/${photo.moveY ?? 0}%` : ''}${photo.motion === 'turn' && photo.turnTo ? ` to ${photo.turnTo}°` : ''}${photo.motionDuration ? ` over ${photo.motionDuration}s` : ''}` : '', photo.lookAnim ? `look ${photo.lookAnim}` : '', photo.exit ? `exit ${photo.exit}` : ''].filter(Boolean).join(', ')}` : ''}`}>
+            title={`${photo.name || photo.path} — click to select it (the preview rings it and its size${freeLayout ? ', tilt' : ''} and motion controls appear below), drag to reorder, or drop it on the preview to place it yourself${hasPhotoLanes(photo) ? `. Its own lanes: ${[photo.anim ? `entrance ${photo.anim}` : '', photo.motion ? `motion ${photo.motion}${photo.motion === 'move' && (photo.moveX || photo.moveY) ? ` to ${photo.moveX ?? 0}%/${photo.moveY ?? 0}%` : ''}${photo.motion === 'turn' && photo.turnTo ? ` to ${photo.turnTo}°` : ''}${photo.motion === 'zoom' && photo.zoomTo ? ` to ${Math.round(photo.zoomTo * 100)}%` : ''}${photo.fx !== undefined || photo.fy !== undefined ? ` about ${(photo.fx ?? 50)}%/${(photo.fy ?? 50)}%` : ''}${photo.motionDuration ? ` over ${photo.motionDuration}s` : ''}` : '', photo.lookAnim ? `look ${photo.lookAnim}` : '', photo.exit ? `exit ${photo.exit}` : ''].filter(Boolean).join(', ')}` : ''}`}>
             <button type="button" className="chip-num" aria-pressed={photoSelection.includes(i)} onClick={e => { e.stopPropagation(); pickPhoto(i, e) }} title={photoSelection.includes(i) ? `Photo ${i + 1} is in the selection of ${photoSelection.length} — click its number again to take it out, or click another photo's number to edit that one alone` : `Select photo ${i + 1} — Ctrl/⌘ adds it to the selection, Shift extends from the last one`}>{i + 1}{hasPhotoLanes(photo) && <em className="chip-lane-dot" aria-label="This photo has its own entrance, motion or exit" />}</button>
             <img src={collagePhotoUrl(photo)} alt="" draggable={false} loading="lazy" />
             <label className="chip-slot" title={freeLayout ? 'Free layout places photos by dragging them on the preview' : 'Arrangement position: where this photo sits in the final layout (1 = the first slot)'} onClick={e => e.stopPropagation()} onPointerDown={e => e.stopPropagation()}>
