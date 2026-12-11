@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -18,7 +19,10 @@ from typing import Any
 
 from .media import IMAGE_EXTENSIONS, VIDEO_EXTENSIONS, source_path
 from .picture_crop import crop_filters, normalize_crop
+from .font_registry import font_path
 from .picture_filters import picture_look
+from .filter_values import quote_filter_value
+from .text_effects import ff_escape_drawtext
 from .collage_reveal import (REVEALS, REVEAL_LENGTH, REVEAL_STEPS, geq_alpha, geq_alpha_expr,
                              is_reveal, reveal_alpha, reveal_length, reveal_progress, reveal_quantise,
                              reveal_step_expr)
@@ -1783,6 +1787,198 @@ def photo_visible(spec: dict[str, Any], i: int) -> bool:
     return not photo_hidden(spec, i)
 
 
+#: The three effects the collage popup offers for the pile as a whole. Each one is now
+#: askable of a single photo: a photo with an opinion of its own wins, a photo without one
+#: inherits the pile. Tri-state deliberately — `false` means "this photo never sways, even
+#: though the pile does" — so the save gate keeps an explicit false instead of reading it
+#: as a default and dropping it, which is the only way "off for this one" can survive a
+#: round trip through SQLite.
+PHOTO_SWITCHES = ("depth", "kenBurns", "sway")
+
+
+def photo_switch(spec: dict[str, Any], i: int, key: str) -> bool:
+    """Is collage-wide effect `key` on for photo i? (Twin of `photoSwitch()`.)"""
+    own = _photo_field(spec, i, key)
+    if isinstance(own, bool):
+        return own
+    return spec.get(key) is True
+
+
+def photo_depth(spec: dict[str, Any], i: int) -> bool:
+    """Does photo i get pushed back as later photos land? A photo with its own `depth`
+    answers for itself; the pile's flag is the fallback. The animation gate stays
+    collage-wide — a photo with another entrance is still part of the same pile."""
+    return photo_switch(spec, i, "depth")
+
+
+def photo_ken_burns(spec: dict[str, Any], i: int) -> bool:
+    """Does photo i keep growing after it lands? Read by the preview's `scale` and by the
+    size ladder's sampling window, so one number decides both the zoom and how far the
+    ladder has to be sampled to hold it."""
+    return photo_switch(spec, i, "kenBurns")
+
+
+# ---------------------------------------------------------------------------
+# Per-photo captions: one line of text that belongs to one photo and rides its
+# window. Not the slide's title — the title is the caption text layer, timed by
+# the timeline, drawn by libass. This is the handwriting under the picture: it
+# arrives with the photo, tilts with it, dims with its opacity and leaves with
+# its exit, because it is drawn ON THE SPRITE, between the shape mask and the
+# shadow split. Twin of `photoCaption()` in collageCore.ts.
+# ---------------------------------------------------------------------------
+
+CAPTION_SIZE_MIN = 0.02      # fraction of the mat's width
+CAPTION_SIZE_MAX = 0.16
+CAPTION_TEXT_MAX = 120
+CAPTION_DEFAULTS = {"size": 0.055, "color": "#2f322c", "style": "plain", "align": "center"}
+CAPTION_STYLES = ("plain", "outline", "band")
+CAPTION_ALIGNS = ("left", "center", "right")
+_HEX_COLOR = re.compile(r"^#([0-9a-fA-F]{6})$")
+
+
+def clean_caption(raw: Any) -> dict[str, Any] | None:
+    """A usable caption from whatever the editor sent, or None for "no caption".
+
+    A bare string is accepted (a note typed straight onto a photo), and an empty
+    or whitespace-only text is no caption at all — so clearing the field really
+    does clear it rather than leaving an empty band on the mat.
+    """
+    if isinstance(raw, str):
+        raw = {"text": raw}
+    if not isinstance(raw, dict):
+        return None
+    text = " ".join(str(raw.get("text") or "").split())[:CAPTION_TEXT_MAX]
+    if not text:
+        return None
+    out: dict[str, Any] = {"text": text}
+    out.update(clean_caption_style(raw))
+    return out
+
+
+def clean_caption_style(raw: Any) -> dict[str, Any]:
+    """The look half of a caption — size, colour, treatment, alignment, family — with every
+    default left unwritten. Shared by a photo's own caption and by the pile's, which is a
+    style and never a sentence."""
+    out: dict[str, Any] = {}
+    if isinstance(raw, str):
+        return out
+    if not isinstance(raw, dict):
+        return out
+    size = raw.get("size")
+    try:
+        size = float(size) if size is not None and not isinstance(size, bool) else None
+    except (TypeError, ValueError):
+        size = None
+    # Everything the person actually chose is written, INCLUDING a choice that happens to be
+    # the default: "plain" on one photo is an answer to the pile's "band", and a field dropped
+    # here would let the inherited style win again on reopen. Photos with no caption at all
+    # still write nothing, which is what keeps an untouched pile byte-identical.
+    if size is not None and math.isfinite(size):
+        out["size"] = round(max(CAPTION_SIZE_MIN, min(CAPTION_SIZE_MAX, size)), 4)
+    color = raw.get("color")
+    if isinstance(color, str) and _HEX_COLOR.match(color.strip()):
+        out["color"] = color.strip().lower()
+    if raw.get("style") in CAPTION_STYLES:
+        out["style"] = raw["style"]
+    if raw.get("align") in CAPTION_ALIGNS:
+        out["align"] = raw["align"]
+    family = raw.get("font")
+    if isinstance(family, str) and family.strip():
+        out["font"] = family.strip()[:64]
+    return out
+
+
+def photo_caption(spec: dict[str, Any], i: int) -> dict[str, Any] | None:
+    """Photo i's caption, defaults filled in, or None when it has nothing to say.
+
+    The pile's own `spec["caption"]` supplies the *style* — size, colour, treatment,
+    alignment, family — for every photo that has something to say but no opinion about how it
+    should look. Its words are never inherited: a photo with no caption stays uncaptioned, so
+    writing one line for the pile cannot silently print it on twelve pictures.
+    """
+    raw = _photo_field(spec, i, "caption")
+    own = clean_caption(raw)
+    if own is None:
+        # Nothing to say: a photo with no caption of its own never inherits the pile's WORDS.
+        # What it can inherit is the look, which is why the popup can set a style once.
+        return None
+    return {**CAPTION_DEFAULTS, **clean_caption_style(spec.get("caption")), **own}
+
+
+def caption_fontfile(item: dict[str, Any], settings: Any, cap: dict[str, Any]) -> str | None:
+    """The TTF drawtext should open for a caption, or None when nothing resolves.
+
+    Prefers the caption's own family, then the slide's, then the app's default, and takes
+    the first that has a real file in the fonts directory — the same order the renderer
+    resolves a title in, and the reason the MP4 and the preview name the same family even
+    though only one of them can actually load the file.
+    """
+    wanted: list[str] = []
+    for source in (cap.get("font"), item.get("fontFamily") if isinstance(item, dict) else None, "Open Sans"):
+        if isinstance(source, str) and source.strip() and source not in wanted:
+            wanted.append(source.strip())
+    roots: list[Path] = []
+    for base in (getattr(settings, "fonts_dir", None), Path(__file__).resolve().parents[2] / "public" / "fonts"):
+        if base:
+            path = Path(base)
+            if path not in roots:
+                roots.append(path)
+    for fonts_dir in roots:
+        for family in wanted:
+            for bold, italic in ((False, False), (True, False), (False, True)):
+                found = font_path(family, bold, italic, fonts_dir)
+                if found is not None:
+                    return str(found)
+    return None
+
+
+def caption_filter(cap: dict[str, Any], fontfile: str | None, mat_w: int, mat_h: int,
+                   photo_h: int, border: int, bottom: int) -> str:
+    """The drawtext that paints `cap` on a mat of `mat_w` x `mat_h`, or "" when it cannot.
+
+    The band under a polaroid mat belongs to the caption; when the frame has no room
+    (`shape: none`, no border) the line sits inside the picture's lower edge instead, which
+    is what a caption with nowhere else to go means. Both engines place it with these same
+    four numbers — see `captionStyle()` in collageCore.ts.
+    """
+    if fontfile is None:
+        return ""
+    # floor(x + 0.5), not round(): Python rounds a .5 to even and JavaScript rounds it up,
+    # and a caption one pixel off between the preview and the MP4 is a caption nobody can line up.
+    size = max(6.0, min(float(max(mat_w, mat_h)), math.floor(cap["size"] * mat_w + 0.5)))
+    hex_color = str(cap["color"]).lstrip("#")
+    color = f"0x{hex_color}"
+    pad = max(2, round(border * 0.6))
+    align = cap["align"]
+    if align == "left":
+        x = str(pad)
+    elif align == "right":
+        x = f"w-text_w-{pad}"
+    else:
+        x = "(w-text_w)/2"
+    band = bottom - size
+    if band >= size * 0.9:
+        y = str(max(0, round(photo_h + border + band / 2 - size / 2)))
+    else:
+        y = str(max(0, mat_h - round(size) - max(3, round(mat_h * 0.02))))
+    parts = [f"drawtext=fontfile={quote_filter_value(fontfile)}",
+             f"text={ff_escape_drawtext(cap['text'])}",
+             f"fontsize={_n(size)}",
+             f"fontcolor={color}",
+             f"x={x}", f"y={y}"]
+    if cap["style"] == "band":
+        parts += [f"box=1", f"boxcolor=0x000000@0.42", f"boxborderw={_n(max(2, size / 3))}"]
+    elif cap["style"] == "outline":
+        parts += [f"borderw={_n(max(1.0, size / 12))}", "bordercolor=0xffffff@0.9"]
+    return "," + ":".join(parts)
+
+
+def photo_sway(spec: dict[str, Any], i: int) -> bool:
+    """Does photo i idle-turn after landing? It also decides the sprite canvas: a swaying
+    photo needs the `SWAY_SPIN` headroom a still one does not."""
+    return photo_switch(spec, i, "sway")
+
+
 def photo_land(spec: dict[str, Any], i: int) -> float | None:
     """Photo i's authored *arrival finished* instant, or None (twin of photoLand()).
 
@@ -1819,8 +2015,15 @@ def photo_leave(spec: dict[str, Any], i: int) -> float | None:
     return value if math.isfinite(value) and value > 0 else None
 
 
-def exit_start(spec: dict[str, Any], i: int, lead_in: float = 0.0) -> float:
+def exit_start(spec: dict[str, Any], i: int, lead_in: float = 0.0, tail: float = 0.0) -> float:
     """When photo i starts leaving — the single place that answer is kept.
+
+    `tail` is the outgoing transition handle: the seconds the join hangs off the end of the
+    slide so an xfade has frames to dissolve with. A photo whose departure nobody authored
+    drifts into it, which is what keeps the crossfade showing pictures instead of the empty
+    background; a photo with its own `leave` or `until` does not move, because the bar's edge
+    is a promise the render keeps to the millisecond. The slide's own length never counts the
+    tail — `last_photo_gone()` is called without it.
 
     Normally the end of the hold, moved by the photo's own exit offset (every
     photo lingers until the slide ends unless something pulls it out earlier).
@@ -1837,7 +2040,7 @@ def exit_start(spec: dict[str, Any], i: int, lead_in: float = 0.0) -> float:
     until = photo_until(spec, i)
     if until is not None:
         return max(floor, lead_in + until - exit_fly_length(spec, i))
-    return lead_in + base_duration(spec) + exit_offset(spec, i)
+    return lead_in + base_duration(spec) + exit_offset(spec, i) + max(0.0, tail)
 
 
 def exit_offset(spec: dict[str, Any], i: int) -> float:
@@ -1919,13 +2122,13 @@ def base_duration(spec: dict[str, Any]) -> float:
     return _round2(base)
 
 
-def window_end(spec: dict[str, Any], i: int, lead_in: float = 0.0) -> float:
+def window_end(spec: dict[str, Any], i: int, lead_in: float = 0.0, tail: float = 0.0) -> float:
     """When photo i is fully gone. The single answer to "where does this photo end",
     for the lane's right edge, the render's overlay window and the slide's length."""
-    return exit_start(spec, i, lead_in) + exit_fly_length(spec, i)
+    return exit_start(spec, i, lead_in, tail) + exit_fly_length(spec, i)
 
 
-def photo_window(spec: dict[str, Any], i: int, lead_in: float = 0.0) -> dict[str, float]:
+def photo_window(spec: dict[str, Any], i: int, lead_in: float = 0.0, tail: float = 0.0) -> dict[str, float]:
     """The four boundaries of photo i's window, on the slide's own clock.
 
     `start` → the entrance begins, `land` → it is finished, `leave` → the departure
@@ -1935,8 +2138,8 @@ def photo_window(spec: dict[str, Any], i: int, lead_in: float = 0.0) -> dict[str
     """
     start = photo_start(spec, i, lead_in)
     ent = entrance_length(spec, i)
-    return {"start": start, "land": start + ent, "leave": exit_start(spec, i, lead_in),
-            "gone": window_end(spec, i, lead_in)}
+    return {"start": start, "land": start + ent, "leave": exit_start(spec, i, lead_in, tail),
+            "gone": window_end(spec, i, lead_in, tail)}
 
 
 def last_photo_gone(spec: dict[str, Any], lead_in: float = 0.0) -> float:
@@ -2027,8 +2230,8 @@ DEPTH = {"scale": 0.06, "dim": 0.11, "max": 4.0, "delay": 0.4, "span": 0.35}
 def push_depth(spec: dict[str, Any], i: int, t: float, lead_in: float = 0.0) -> float:
     """Depth push-back units on photo i at time t: every photo that lands
     after it pushes it back a little (eased, capped) — twin of pushDepth().
-    0 unless the spec asks for depth and the animation can show it."""
-    if spec.get("depth") is not True:
+    0 unless the photo asks for depth and the animation can show it."""
+    if not photo_depth(spec, i):
         return 0.0
     anim = str(spec.get("animation") or "drop")
     if anim not in ("drop", "pop", "flip"):
@@ -2269,7 +2472,7 @@ def photo_state(spec: dict[str, Any], i: int, t: float, lead_in: float = 0.0, as
         st = _entrance_state(spec, i, ex_anim, ex_start, ex_ent,
                              ENTRANCE_FADE.get(ex_anim, 0.0) / ex_spd, ex_spd,
                              ex_start + ex_ent * (1 - ex_q), push)
-    if spec.get("kenBurns") is True:
+    if photo_ken_burns(spec, i):
         land = t0 + ent
         dur = collage_duration(spec)
         kb = _clamp01((t - land) / max(0.8, dur * 0.7))
@@ -2277,7 +2480,7 @@ def photo_state(spec: dict[str, Any], i: int, t: float, lead_in: float = 0.0, as
         st["scale"] *= 1 + 0.08 * kb
         st["dx"] += (hash01(seed, i, 51) - 0.5) * 5 * kb
         st["dy"] += (hash01(seed, i, 53) - 0.5) * 3.5 * kb
-    if spec.get("sway") is True and (t - t0) > ent * 0.7:
+    if photo_sway(spec, i) and (t - t0) > ent * 0.7:
         st["rot"] += 1.5 * math.sin(t * 2.15 + i * 0.9)
     add_motion(spec, i, t, st, t0, ent, lead_in)
     # Exit: after the hold (and every entrance) the photos leave the frame —
@@ -2865,6 +3068,19 @@ def normalize_collage(item: dict[str, Any]) -> dict[str, Any] | None:
         for key in ("flipH", "flipV", "hidden", "locked"):
             if p.get(key) is True:
                 entry[key] = True
+        # The three switches, as opposed to the four flags above: an explicit `false` here
+        # is a decision ("no Ken Burns on this one"), so it is kept, while an absent one is
+        # an inheritance and must not be written at all or the pile's setting stops applying.
+        for key in PHOTO_SWITCHES:
+            if isinstance(p.get(key), bool):
+                entry[key] = p[key]
+        cap = clean_caption(p.get("caption"))
+        if cap is not None:
+            entry["caption"] = cap
+        elif p.get("caption") is not None:
+            # an empty line is a decision to have no caption, and it has to override a
+            # pile-wide style rather than fall back to it
+            entry["caption"] = {"text": ""}
         if at is not None:
             entry["at"] = at
         if land is not None:
@@ -3092,6 +3308,11 @@ def normalize_collage(item: dict[str, Any]) -> dict[str, Any] | None:
         spec["kenBurns"] = True
     if raw.get("sway") is True:
         spec["sway"] = True
+    pile_caption = clean_caption_style(raw.get("caption"))
+    if pile_caption:
+        # The pile's caption is the style every captioned photo inherits (never its words —
+        # `photo_caption` drops the text), so "one look for the whole collage" is one number.
+        spec["caption"] = pile_caption
     if raw.get("stickers") in ("tape", "pin", "mix"):
         spec["stickers"] = raw["stickers"]
     return spec
@@ -3223,6 +3444,20 @@ def collage_graph(item: dict[str, Any], width: int, height: int, fps: float,
                 continue
             ratios.append(_probe_aspect(src, ffprobe_bin))
     pls = placements(spec, aspect, ratios)
+    # The outgoing transition handle, in seconds. The join renders each slide `duration`
+    # long — its own content plus an incoming and an outgoing handle — so whatever sits past
+    # `lead_in + item.duration` exists only to be dissolved with. Without this the handle of
+    # a collage slide is bare background, and a crossfade out of a collage fades from an
+    # empty frame: the last thing the viewer saw of the photos is gone before the blend
+    # starts. Unauthored departures are pushed into the handle, which costs the slide no
+    # length (the handle was already there) and shows the transition what it should show.
+    _content = collage_duration(spec)
+    _hold = _content
+    try:
+        _hold = max(_content, float(item.get("duration") or 0.0))
+    except (TypeError, ValueError):
+        pass
+    exit_tail = max(0.0, float(duration) - float(lead_in) - _hold)
     # The collage's own entrance family. Each photo may override its entrance,
     # its exit and its idle motion, so the values that drive one photo's sprite
     # (anim / ex_mode / pin, below) are read inside the loop. What stays
@@ -3230,7 +3465,12 @@ def collage_graph(item: dict[str, Any], width: int, height: int, fps: float,
     # pushDepth() gates on the spec's animation, not on each photo's, and a
     # photo with a different entrance is still part of the same pile.
     collage_anim = spec["animation"]
-    depth_on = spec.get("depth") is True and collage_anim in ("drop", "pop", "flip")
+    depth_gate = collage_anim in ("drop", "pop", "flip")
+
+    def depth_on(i: int) -> bool:
+        """Is the depth push live for THIS photo? It used to be one flag for the whole
+        slide; a photo can now opt out (or in) while its neighbours keep the push."""
+        return photo_depth(spec, i) and depth_gate
 
     def dim_ladder(i: int) -> str | None:
         """Per-frame eq commands that dim photo i as later photos land.
@@ -3241,7 +3481,7 @@ def collage_graph(item: dict[str, Any], width: int, height: int, fps: float,
         is exactly multiplicative luma AND chroma scaling — the same
         brightness(M) the DOM preview applies via CSS filter.
         """
-        if not depth_on or i >= len(pls) - 1:
+        if not depth_on(i) or i >= len(pls) - 1:
             return None
         # The push follows each ARRIVING photo's own landing, so a photo that
         # enters on its own clock pushes back on that clock.
@@ -3398,7 +3638,7 @@ def collage_graph(item: dict[str, Any], width: int, height: int, fps: float,
         # it (a wide mat turned 90° is a tall box).
         rest = math.radians(pl["rot"])
         reach = max(abs(rest)
-                    + math.radians(choreography_spin(anim, ex_mode, spec.get("sway") is True,
+                    + math.radians(choreography_spin(anim, ex_mode, photo_sway(spec, i),
                                                      mo_id, mo_amt, motion_spin(spec, i))),
                     MIN_TILT_HEADROOM)
         sm = border + 4                       # shadow margin around the mat
@@ -3440,7 +3680,7 @@ def collage_graph(item: dict[str, Any], width: int, height: int, fps: float,
         fade_out = ""
         t_end = None
         if ex_mode != "none":
-            te0 = exit_start(spec, i, lead_in)
+            te0 = exit_start(spec, i, lead_in, exit_tail)
             fly = exit_fly_length(spec, i)
             t_end = te0 + fly
             qe = f"min(max((t-{_n(te0)})/{_n(fly)},0),1)"
@@ -3642,13 +3882,13 @@ def collage_graph(item: dict[str, Any], width: int, height: int, fps: float,
             extra_x = (extra_x or "") + ex2_x
             extra_y = (extra_y or "") + ex2_y
             extra_r = (extra_r or "") + ex2_r
-        if spec.get("kenBurns") is True:
+        if photo_ken_burns(spec, i):
             land = t0 + ent
             span = max(0.8, collage_duration(spec) * 0.7)
             kb = f"min(max((t-{_n(land)})/{_n(span)},0),1)"
             extra_x = (extra_x or "") + fly_term((hash01(seed, i, 51) - 0.5) * 0.05 * width, kb)
             extra_y = (extra_y or "") + fly_term((hash01(seed, i, 53) - 0.5) * 0.035 * height, kb)
-        sway_r = f"+1.5*sin(2.15*t+{_n(i * 0.9)})" if spec.get("sway") is True else ""
+        sway_r = f"+1.5*sin(2.15*t+{_n(i * 0.9)})" if photo_sway(spec, i) else ""
         if anim == "drop":
             ang = f"({_n(pl['rot'])}-7*pow(1-{q_drop},3){ex_r}{extra_r}{sway_r}{mo_r})*PI/180"
         elif anim == "flip":
@@ -3763,7 +4003,7 @@ def collage_graph(item: dict[str, Any], width: int, height: int, fps: float,
             # mirrors a reveal id, its steps have to be baked per level too.
             reveal = is_reveal(anim) or (ex_mode == "reverse" and is_reveal(ex_anim))
             varies = (anim in SCALE_ANIMS or anim in GEOM_SCALES
-                      or depth_on or spec.get("kenBurns") is True or mo_id in SCALE_MOTIONS or reveal
+                      or depth_on(i) or photo_ken_burns(spec, i) or mo_id in SCALE_MOTIONS or reveal
                       # a mirrored exit re-runs the same size changes, so the
                       # levels have to be sampled across the fly as well
                       or (ex_mode == "reverse" and (reveal or anim in SCALE_ANIMS or anim in GEOM_SCALES
@@ -3782,13 +4022,13 @@ def collage_graph(item: dict[str, Any], width: int, height: int, fps: float,
             # therefore the last frame whose step the arrival's own formula describes, and
             # a run that reaches past it stays baked, exactly as it is today.
             step_ok = is_reveal(anim) and reveal_step_expr(anim, t0, ent, fps) is not None
-            merge_upto = t0 + ent if ex_mode == "none" else min(t0 + ent, exit_start(spec, i, lead_in))
+            merge_upto = t0 + ent if ex_mode == "none" else min(t0 + ent, exit_start(spec, i, lead_in, exit_tail))
             if not varies:
                 return [(cw, ch, None, None, clip([[0.0, None]]), False)]
             # the timeline only moves during the entrance and the depth push
             # windows — sample the twin at frame resolution up to there
             last_var = t0 + ent
-            if depth_on:
+            if depth_on(i):
                 e = ent
                 for j in range(i + 1, len(pls)):
                     tj = photo_start(spec, j, lead_in)
@@ -3803,7 +4043,7 @@ def collage_graph(item: dict[str, Any], width: int, height: int, fps: float,
             # fixed point) so a slow ramp costs a handful of levels instead of
             # one per frame, and a photo that does not scale after its entrance
             # emits exactly the sizes it always did.
-            tail = spec.get("kenBurns") is True or mo_id in SCALE_MOTIONS
+            tail = photo_ken_burns(spec, i) or mo_id in SCALE_MOTIONS
             ex_win = (te0, te0 + fly) if ex_mode == "reverse" else None
             end_var = last_var
             if tail:
@@ -3997,6 +4237,15 @@ def collage_graph(item: dict[str, Any], width: int, height: int, fps: float,
         opacity_seg = "" if opacity >= 1.0 else f",colorchannelmixer=aa={_n(opacity)}"
         use_shadow = fr.get("shadow") is not False and fr["shape"] != "none"
         mask = _shape_mask(fr, mat_w, mat_h)
+        # The caption is part of the mat, so it goes on before anything else happens to it:
+        # drawn right after the mat is padded, then the still is looped, the depth dim and the
+        # look run over it, the photo's own opacity multiplies its alpha and the shape mask
+        # clips it. That ordering is what makes the preview free: a `<figcaption>` child of
+        # the mat element inherits exactly the same four things from its parent, and nothing
+        # has to be written per frame. Twin of `captionLayout()` in collageCore.ts.
+        cap = photo_caption(spec, i)
+        cap_seg = caption_filter(cap, caption_fontfile(item, settings, cap), mat_w, mat_h,
+                                 photo_h, border, bottom) if cap else ""
         # 'native' shape shows the WHOLE photo (contain), letterboxing into the
         # mat with the mat colour; fixed shapes crop to fill (cover) as before.
         # photo_w/photo_h are the *displayed* aspect (see _probe_aspect): FFmpeg
@@ -4025,7 +4274,7 @@ def collage_graph(item: dict[str, Any], width: int, height: int, fps: float,
         if use_shadow:
             lines.append(
                 f"[{inp}:v]{pre}{scale_chain},"
-                f"pad={mat_w}:{mat_h}:{border}:{border}:color={pad_color},{still_loop}"
+                f"pad={mat_w}:{mat_h}:{border}:{border}:color={pad_color}{cap_seg},{still_loop}"
                 f"{dim_seg}{look_seg}format=rgba{opacity_seg}{mask},split[{m}a][{m}b];"
             )
             lines.append(f"[{m}b]pad={cw}:{ch}:{mat_x}:{mat_y}:color=black@0.0[{t_}];")
@@ -4037,7 +4286,7 @@ def collage_graph(item: dict[str, Any], width: int, height: int, fps: float,
         else:
             lines.append(
                 f"[{inp}:v]{pre}{scale_chain},"
-                f"pad={mat_w}:{mat_h}:{border}:{border}:color={pad_color},{still_loop}"
+                f"pad={mat_w}:{mat_h}:{border}:{border}:color={pad_color}{cap_seg},{still_loop}"
                 f"{dim_seg}{look_seg}format=rgba{opacity_seg}{mask},pad={cw}:{ch}:{mat_x}:{mat_y}:color=black@0.0[sp{i}];"
             )
         lines.append(f"[sp{i}]{mid},format=rgba[sp{i}f];")

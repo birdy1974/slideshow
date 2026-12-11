@@ -889,6 +889,17 @@ export interface CollagePhoto extends CollagePhotoLook {
   /** Editor state: no group edit moves, sizes, rotates or reorders a locked photo. Kept on
    *  save like `animLock`, read by the popup and never by the render. */
   locked?: boolean
+  /** The three pile-wide effects, asked of this photo alone. Tri-state: absent inherits the
+   *  pile, `true` forces it on, `false` forces it off — which is the only way "no Ken Burns
+   *  on this one" can survive a save. Twins of `photo_depth()` / `photo_ken_burns()` /
+   *  `photo_sway()` in backend/app/collage.py. */
+  depth?: boolean
+  kenBurns?: boolean
+  sway?: boolean
+  /** One line of text that belongs to this photo and rides its window: it arrives with the
+   *  entrance, tilts with the resting angle, dims with the opacity and leaves with the exit.
+   *  A string is accepted as shorthand for `{ text }`. */
+  caption?: CollageCaption | string
   /** Mat size multiplier for this photo (1 = the layout's default width,
    *  0.5 = half, 3 = 300%). Missing = 1. */
   size?: number
@@ -1022,6 +1033,9 @@ export interface CollageSpec {
   gap?: number
   /** Slow pan/zoom inside each photo after it lands (Apple Memories). */
   kenBurns?: boolean
+  /** The style every photo without its own caption inherits: same shape, and a bare string
+   *  is allowed. Mirrors `spec["caption"]` in the backend's validator. */
+  caption?: CollageCaption | string
   /** Gentle idle sway after landing (corkboard). */
   sway?: boolean
   /** Corner decorations: washi tape, a pin, or a mix. Missing = none. */
@@ -2254,6 +2268,145 @@ export function photoVisible (spec: CollageSpec, i: number): boolean {
   return !photoHidden(spec, i)
 }
 
+/** The three effects the popup offers for the pile, now askable of one photo: its own
+ *  boolean wins, the pile's flag is what a photo without an opinion inherits. Mirrors
+ *  `photo_switch()` in the backend, including the tri-state — an explicit `false` is a
+ *  decision, not a default, so the normaliser keeps it. */
+export type PhotoSwitchKey = 'depth' | 'kenBurns' | 'sway'
+
+export function photoSwitch (spec: CollageSpec, i: number, key: PhotoSwitchKey): boolean {
+  const own = photoField(spec, i, key)
+  if (typeof own === 'boolean') return own
+  return (spec as unknown as Record<string, unknown>)[key] === true
+}
+
+/** What photo i itself says about one of the three, before the pile is consulted:
+ *  `true`, `false`, or `undefined` for "inherit". An editor needs the difference — a switch
+ *  drawn from `photoSwitch()` cannot tell "the pile says yes" from "this photo says yes", and
+ *  the only way back to inheriting is to see that it is not saying anything at all. */
+export function photoSwitchState (spec: CollageSpec, i: number, key: PhotoSwitchKey): boolean | undefined {
+  const own = photoField(spec, i, key)
+  return typeof own === 'boolean' ? own : undefined
+}
+
+/** Does photo i get pushed back as later photos land? (Twin of `photo_depth()`.) */
+export function photoDepth (spec: CollageSpec, i: number): boolean {
+  return photoSwitch(spec, i, 'depth')
+}
+
+/** Does photo i keep growing after it lands? (Twin of `photo_ken_burns()`.) */
+export function photoKenBurns (spec: CollageSpec, i: number): boolean {
+  return photoSwitch(spec, i, 'kenBurns')
+}
+
+/** Does photo i idle-turn after landing? (Twin of `photo_sway()`.) */
+export function photoSway (spec: CollageSpec, i: number): boolean {
+  return photoSwitch(spec, i, 'sway')
+}
+
+// ---------------------------------------------------------------------------
+// Per-photo captions. The pile's own `spec.caption` is the style every photo without one
+// inherits, so "apply to all" stays one number instead of twelve copies. Twin of
+// `clean_caption()` / `photo_caption()` / `caption_filter()` in backend/app/collage.py —
+// the same five numbers decide where the line sits in both engines.
+// ---------------------------------------------------------------------------
+
+export interface CollageCaption {
+  text: string
+  /** Font size as a fraction of the mat's width, 0.02–0.16. */
+  size?: number
+  color?: string
+  style?: 'plain' | 'outline' | 'band'
+  align?: 'left' | 'center' | 'right'
+  /** Caption family; absent means the slide's own font. */
+  font?: string
+}
+
+export const CAPTION_SIZE_MIN = 0.02
+export const CAPTION_SIZE_MAX = 0.16
+export const CAPTION_TEXT_MAX = 120
+export const CAPTION_DEFAULTS = { size: 0.055, color: '#2f322c', style: 'plain', align: 'center' } as const
+
+const HEX_COLOR = /^#([0-9a-fA-F]{6})$/
+
+/** A usable caption from whatever the editor sent, or null for "no caption". Mirrors
+ *  `clean_caption()`: a bare string is a note typed straight onto the photo, and an empty
+ *  text is no caption at all — clearing the field clears the mat. */
+/** The look half of a caption, every default left unwritten. The pile's `caption` is this and
+ *  nothing else: a style the captioned photos share, never a sentence printed on all of them. */
+export function cleanCaptionStyle (raw: unknown): Partial<CollageCaption> {
+  const src = (raw && typeof raw === 'object') ? raw as Record<string, unknown> : null
+  const out: Partial<CollageCaption> = {}
+  if (!src) return out
+  const size = typeof src.size === 'number' ? src.size : Number(src.size)
+  if (typeof src.size !== 'boolean' && src.size !== undefined && src.size !== null && src.size !== '' && Number.isFinite(size)) {
+    const clamped = Math.round(Math.max(CAPTION_SIZE_MIN, Math.min(CAPTION_SIZE_MAX, size)) * 10000) / 10000
+    if (clamped !== CAPTION_DEFAULTS.size) out.size = clamped
+  }
+  const color = typeof src.color === 'string' ? src.color.trim() : ''
+  if (HEX_COLOR.test(color) && color.toLowerCase() !== CAPTION_DEFAULTS.color) out.color = color.toLowerCase() as CollageCaption['color']
+  if (src.style === 'outline' || src.style === 'band') out.style = src.style
+  if (src.align === 'left' || src.align === 'right') out.align = src.align
+  const font = typeof src.font === 'string' ? src.font.trim() : ''
+  if (font) out.font = font.slice(0, 64)
+  return out
+}
+
+export function cleanCaption (raw: unknown): CollageCaption | null {
+  const value = typeof raw === 'string' ? { text: raw } : raw
+  if (!value || typeof value !== 'object') return null
+  const src = value as Record<string, unknown>
+  const text = String(src.text ?? '').split(/\s+/).filter(Boolean).join(' ').slice(0, CAPTION_TEXT_MAX)
+  if (!text) return null
+  const out: CollageCaption = { text, ...cleanCaptionStyle(src) }
+  const size = typeof src.size === 'number' ? src.size : Number(src.size)
+  // Whatever was chosen is kept, including a choice equal to the default: 'plain' on one
+  // photo is an answer to the pile's 'band'. (Mirrors clean_caption_style().)
+  if (Number.isFinite(size) && typeof src.size !== 'boolean' && src.size !== undefined && src.size !== null && src.size !== '') {
+    out.size = Math.round(Math.max(CAPTION_SIZE_MIN, Math.min(CAPTION_SIZE_MAX, size)) * 10000) / 10000
+  }
+  const color = typeof src.color === 'string' ? src.color.trim() : ''
+  if (HEX_COLOR.test(color)) out.color = color.toLowerCase() as CollageCaption['color']
+  if (src.style === 'outline' || src.style === 'band') out.style = src.style
+  if (src.align === 'left' || src.align === 'right') out.align = src.align
+  const font = typeof src.font === 'string' ? src.font.trim() : ''
+  if (font) out.font = font.slice(0, 64)
+  return out
+}
+
+/** A caption with every default filled in — the shape both engines place from. */
+export type CollageCaptionFull = CollageCaption & {
+  size: number
+  color: string
+  style: 'plain' | 'outline' | 'band'
+  align: 'left' | 'center' | 'right'
+}
+
+/** Photo i's caption with its defaults filled in, or null when it has nothing to say. */
+export function photoCaption (spec: CollageSpec, i: number): CollageCaptionFull | null {
+  const own = cleanCaption(photoField(spec, i, 'caption'))
+  if (own === null) return null
+  // The pile's caption is a style, never a sentence: `text` is dropped so a line written for
+  // the collage cannot silently print itself on every photo.
+  return { ...CAPTION_DEFAULTS, ...cleanCaptionStyle(spec.caption), ...own } as CollageCaptionFull
+}
+
+/** Where the caption line goes on a mat, in the mat's own pixels: both engines call this
+ *  the same function of the same four numbers (`mat_w`, `mat_h`, `photo_h`, `border`,
+ *  `bottom`), which is what lets the preview's `<span>` and the render's `drawtext` agree.
+ *  The band under a polaroid mat belongs to the caption; a frame with no room puts the line
+ *  inside the picture's lower edge instead. */
+export function captionLayout (cap: CollageCaption, matW: number, matH: number, photoH: number, border: number, bottom: number) {
+  // Math.round, which is what the backend's floor(x + 0.5) does — half up, both engines
+  const size = Math.max(6, Math.min(Math.max(matW, matH), Math.floor((cap.size ?? CAPTION_DEFAULTS.size) * matW + 0.5)))
+  const pad = Math.max(2, Math.round(border * 0.6))
+  const band = bottom - size
+  const y = band >= size * 0.9
+    ? Math.max(0, Math.round(photoH + border + band / 2 - size / 2))
+    : Math.max(0, matH - Math.round(size) - Math.max(3, Math.round(matH * 0.02)))
+  return { size, pad, y, align: cap.align ?? CAPTION_DEFAULTS.align, left: pad, bottomOffset: matH - y }
+}
+
 /** Photo i's authored "departure begins" instant — mirrors `photo_leave()`. */
 export function photoLeave (spec: CollageSpec, i: number): number | undefined {
   const value = spec.photos?.[i]?.leave
@@ -2520,7 +2673,7 @@ export function photoState (spec: CollageSpec, i: number, t: number, leadIn = 0,
                        ((ENTRANCE_FADE as Record<string, number>)[exAnim] ?? 0) / exSpd, exSpd,
                        exStart + exEnt * (1 - exQ), push)
   }
-  if (spec.kenBurns === true) {
+  if (photoKenBurns(spec, i)) {
     const land = t0 + ent
     const kb = clamp01((t - land) / Math.max(0.8, collageDuration(spec) * 0.7))
     const seed = Math.trunc(Number(spec.seed)) || 1
@@ -2528,7 +2681,7 @@ export function photoState (spec: CollageSpec, i: number, t: number, leadIn = 0,
     st.dx += (hash01(seed, i, 51) - 0.5) * 5 * kb
     st.dy += (hash01(seed, i, 53) - 0.5) * 3.5 * kb
   }
-  if (spec.sway === true && (t - t0) > ent * 0.7) {
+  if (photoSway(spec, i) && (t - t0) > ent * 0.7) {
     st.rot += 1.5 * Math.sin(t * 2.15 + i * 0.9)
   }
   st = addMotion(spec, i, t, st, t0, ent, leadIn)
@@ -2626,7 +2779,7 @@ export function photoState (spec: CollageSpec, i: number, t: number, leadIn = 0,
  *  entrance), capped at DEPTH.max. 0 unless the spec asks for depth and the
  *  animation can show it (drop / pop). */
 export function pushDepth (spec: CollageSpec, i: number, t: number, leadIn = 0): number {
-  if (spec.depth !== true) return 0
+  if (!photoDepth(spec, i)) return 0
   const anim = spec.animation
   if (anim !== 'drop' && anim !== 'pop' && anim !== 'flip') return 0
   const n = spec.photos?.length ?? 0
@@ -3072,6 +3225,12 @@ export function normalizeCollage (raw: unknown): CollageSpec | undefined {
       ...(p.flipV === true ? { flipV: true } : {}),
       ...(p.hidden === true ? { hidden: true } : {}),
       ...(p.locked === true ? { locked: true } : {}),
+      // A photo's own answer to the three pile-wide effects. Explicit either way, so an
+      // `undefined` here means "inherit" and must stay unwritten.
+      ...(typeof p.depth === 'boolean' ? { depth: p.depth } : {}),
+      ...(typeof p.kenBurns === 'boolean' ? { kenBurns: p.kenBurns } : {}),
+      ...(typeof p.sway === 'boolean' ? { sway: p.sway } : {}),
+      ...(cleanCaption(p.caption) ? { caption: cleanCaption(p.caption) as CollageCaption } : {}),
       ...(isExitChoice(p.exit) ? { exit: p.exit as CollageExitChoice } : {}),
       ...(p.animDir === 1 ? { animDir: 1 as const } : p.animDir === 0 ? { animDir: 0 as const } : {}),
       ...(Number.isFinite(Number(p.animSpeed)) && Number(p.animSpeed) > 0

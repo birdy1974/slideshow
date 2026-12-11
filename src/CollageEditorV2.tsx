@@ -19,13 +19,14 @@ import { CollageTimingBars } from './CollageTimingBars'
 import type { BarLane } from './CollageTimingBars'
 import { LANE_FPS, beginWrite, nextSelection, recordWrite } from './CollageLaneMath'
 import type { BurstSlot } from './CollageLaneMath'
-import type { CollageAnimation, CollageBgFit, CollageExit, CollageExitChoice, CollageFrame, CollageFrameShape, CollagePhoto, CollageSpec } from './collageCore'
+import type { CollageAnimation, CollageBgFit, CollageCaption, CollageCaptionFull, CollageExit, CollageExitChoice, CollageFrame, CollageFrameShape, CollagePhoto, CollageSpec } from './collageCore'
 import {
   ANIM_FAMILIES, COLLAGE_ANIM_IDS_ALL, COLLAGE_BG_FITS, COLLAGE_EXIT_ROWS, COLLAGE_FRAME_SHAPES,
-  COLLAGE_LAYOUTS_ALL, COLLAGE_SHAPES, MAX_COLLAGE_PHOTOS, animLabelOf, animSpeed, arrangementSlots,
+  CAPTION_DEFAULTS, COLLAGE_LAYOUTS_ALL, COLLAGE_SHAPES, MAX_COLLAGE_PHOTOS, animLabelOf, animSpeed, arrangementSlots,
   baseDuration, collageDuration, collageShuffle, defaultDelay, entranceLength, exitChoice,
-  exitFlyLength, exitSpeed, hash01, photoAnim, photoDelay, photoFrame, photoHidden, photoLand,
-  photoLeave, photoLocked, photoMirror, photoOpacity, photoTilt, photoUntil, photoWindow,
+  exitFlyLength, exitSpeed, hash01, photoAnim, photoDelay, photoFrame, photoHidden,
+  photoCaption, photoLand, photoLeave, photoLocked, photoMirror, photoOpacity, photoSwitchState, photoTilt,
+  photoUntil, photoWindow,
 } from './collageCore'
 import type { MediaItem } from './mediaItem'
 import type { TimelinePicture } from './timelinePhotos'
@@ -104,6 +105,29 @@ export function CollageEditorV2({
         return next
       }),
     })
+  }
+  /** One of the three pile-wide effects, answered for this photo alone. `undefined` means
+   *  "inherit the pile", `false` means "off even though the pile is on" — so unlike every
+   *  other field here, a false has to be *written*, and `setField` deletes falsy values. */
+  const setSwitch = (index: number, key: 'depth' | 'kenBurns' | 'sway', value: boolean | undefined) => {
+    const list = photosNow()
+    const targets = selected.includes(index) && selected.length > 1 ? selected : [index]
+    setSpec({
+      photos: list.map((p, i) => {
+        if (!targets.includes(i) || photoLocked({ photos: list } as CollageSpec, i)) return p
+        const next: CollagePhoto = { ...p }
+        if (value === undefined) delete next[key]
+        else (next as unknown as Record<string, unknown>)[key] = value
+        return next
+      }),
+    })
+  }
+  /** The caption, edited a piece at a time. The object is merged with what is already there,
+   *  and an empty line clears it — both engines read an empty text as "no caption", so the
+   *  mat does not keep an empty band after the person has deleted the words. */
+  const setCaption = (index: number, change: Partial<CollageCaption>) => {
+    const cap = { ...(photoCaption(specNow(), index) ?? ({} as CollageCaptionFull)), ...change }
+    setField(index, 'caption', cap.text && cap.text.trim() ? cap : undefined)
   }
   const setLaneSeconds = (index: number, lane: BarLane, seconds: string) => {
     const v = seconds === '' ? NaN : Number(seconds)
@@ -292,6 +316,60 @@ export function CollageEditorV2({
                            onChange={event => setField(lead, 'frame', { ...defFrame, ...(focus.frame ?? {}), color: event.target.value } as CollageFrame)}/></label>
                 </div>
 
+                {/* 4c/4d — the three pile-wide effects, answered per photo */}
+                <div className="cv2-row">
+                  <span className="cv2-lab">Effects</span>
+                  {([['depth', 'Depth', 'is pushed back as later photos land over it'],
+                     ['kenBurns', 'Ken Burns', 'keeps zooming slowly after it lands'],
+                     ['sway', 'Sway', 'idles side to side once it has settled']] as const).map(([key, label, hint]) => {
+                    const own = photoSwitchState(spec, lead, key)
+                    return <button type="button" key={key}
+                                   className={`cv2-tog${own === true ? ' on' : own === false ? ' off' : ''}`}
+                                   title={`${label}: ${hint}. Click to cycle inherit → on → off.`}
+                                   onClick={() => setSwitch(lead, key, own === undefined ? true : own ? false : undefined)}>
+                      {label}{own === undefined ? ' · inherit' : own ? ' · on' : ' · off'}</button>
+                  })}
+                  <span className="cv2-note">The collage-wide setting still applies to every photo left on inherit; a photo that speaks for itself is honoured the same way in the preview and in the MP4.</span>
+                </div>
+
+                {/* the caption line that rides this photo */}
+                <div className="cv2-caption">
+                  <label className="cv2-cap-text"><span>Caption</span>
+                    <input type="text" maxLength={120} placeholder="one line under this photo — it arrives, tilts, dims and leaves with it"
+                           value={photoCaption(spec, lead)?.text ?? ''}
+                           onChange={event => setCaption(lead, { text: event.target.value })}/></label>
+                  {photoCaption(spec, lead) && (() => {
+                    const cap = photoCaption(spec, lead)!
+                    return <>
+                      <div className="cv2-row">
+                        <label title="How big the line is as a share of the mat's width — the same fraction the render hands to drawtext"><span>Size</span>
+                          <input type="range" min={0.02} max={0.16} step={0.005} value={cap.size ?? CAPTION_DEFAULTS.size}
+                                 onChange={event => setCaption(lead, { size: Number(event.target.value) })}/>
+                          <b>{Math.round((cap.size ?? CAPTION_DEFAULTS.size) * 1000) / 10}%</b></label>
+                        <label title="Text colour"><small>colour</small>
+                          <input type="color" value={cap.color ?? CAPTION_DEFAULTS.color}
+                                 onChange={event => setCaption(lead, { color: event.target.value })}/></label>
+                        <span className="cv2-lab">Style</span>
+                        <div className="cv2-cards">{(['plain', 'outline', 'band'] as const).map(style => (
+                          <button type="button" key={style} className={(cap.style ?? 'plain') === style ? 'on' : ''}
+                                  onClick={() => setCaption(lead, { style })}>{style}</button>))}</div>
+                        <span className="cv2-lab">Align</span>
+                        <div className="cv2-cards">{(['left', 'center', 'right'] as const).map(align => (
+                          <button type="button" key={align} className={(cap.align ?? 'center') === align ? 'on' : ''}
+                                  onClick={() => setCaption(lead, { align })}>{align}</button>))}</div>
+                        <label title="The caption family. The MP4 draws it from the bundled file; the browser shows the closest it has."><small>font</small>
+                          <input type="text" className="cv2-font" placeholder="the slide's" value={cap.font ?? ''}
+                                 onChange={event => setCaption(lead, { font: event.target.value })}/></label>
+                      </div>
+                      <div className="cv2-actions">
+                        <button type="button" className="btn ghost small" onClick={() => setField(lead, 'caption', undefined)}>No caption</button>
+                        <button type="button" className="btn ghost small" onClick={() => applyToAll('caption')}
+                                title={`Every photo gets photo ${lead + 1}'s caption line`}>Copy to all</button>
+                      </div>
+                    </>
+                  })()}
+                </div>
+
                 {/* 4h — the extras */}
                 <div className="cv2-extras">
                   <label title="How see-through this photo is"><span>Opacity</span>
@@ -378,7 +456,7 @@ export function CollageEditorV2({
               <div className="cv2-actions">
                 <button type="button" className="btn ghost small" onClick={onOpenCaption}>Open the caption editor</button>
               </div>
-              <p className="cv2-note">A caption belongs to the slide's text layer, so its words, style and effects are the caption editor's. The per-photo note — one line of text riding one photo through its window — is the next thing this interface gets, in both engines.</p>
+              <p className="cv2-note">The slide's own title lives in the caption editor above. The line that rides a single photo — through its window, its tilt and its opacity — is in the photo's own panel, and both engines draw it from the same five numbers.</p>
             </Section>
 
             <Section id="batch" title="Apply to all · Randomise">

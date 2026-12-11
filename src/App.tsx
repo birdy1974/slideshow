@@ -16,7 +16,7 @@ import type { EtaSample, JobKind, RenderRate } from './renderEstimate'
 import type { MediaItem } from './mediaItem'
 import { animHasDirection, animLabelOf, animSpeed, ANIM_FAMILIES, COLLAGE_GEOM_CHOICES,
   COLLAGE_LOOK_ENTRANCE_CHOICES, collageAnimRows, collageShuffle, COLLAGE_EXIT_ROWS, animHintOf, exitChoice, entranceLength, COLLAGE_REVEAL_CHOICES, COLLAGE_REVEAL_GEOM, isCollageReveal, revealMaskStyle, MAX_COLLAGE_PHOTOS, MOTION_AMOUNT_MAX, MOTION_AMOUNT_MIN, MOTION_DURATION_MAX, MOTION_DURATION_MIN, MOVE_RANGE, TURN_RANGE, COLLAGE_LOOK_ANIMS, COLLAGE_TARGET_MOTIONS, COLLAGE_TEMPLATES, bgBlurCssPx, bgFitStyle, cameraState, collageDuration, collageTemplate, defaultDelay, arrangementSlots, exitSpeed, exitTotal, frameBorderFrac, frameClipPath, freeDragCenter, freeFromDisplayed, matFilterCss, matHeight, normalizeCollage, photoDelay, photoFrame, photoShape, photoSize, photoStart, photoState, photoAnim, photoAspect, photoLookAnim, photoLookState, photoMatHeight, photoMotion, photoMove, photoTilt, photoTurnTo, pinAnchor, placements, pointerAngle, rotateDragTilt, rotateKnobLift, scaleAllPhotoSizes, selectionAfterMove, selectionAfterRemove, setPhotoRot, setPhotoSize, slideLocalBeats, type CollageAnim, type CollageAnimFamily, type CollageAnimation,
-  COLLAGE_BG_FITS, type CollageBgFit, type CollageExit, type CollageFrameShape, type CollageLookAnim, type CollageMotion, type CollagePhoto, type CollageShape, type CollageSpec, type CollageStickers } from './collageCore'
+  captionLayout, COLLAGE_BG_FITS, photoCaption, type CollageCaption, type CollageBgFit, type CollageExit, type CollageFrameShape, type CollageLookAnim, type CollageMotion, type CollagePhoto, type CollageShape, type CollageSpec, type CollageStickers } from './collageCore'
 import { MovieEditor, movieIsTrimmed, movieKeptLabel } from './MovieEditor'
 import { CollageEditorV2 } from './CollageEditorV2'
 import { MovieBlurBackdrop, movieBackgroundOf, movieFrameStyle } from './movieFrame'
@@ -3896,6 +3896,32 @@ function CollagePhotos({ item, clock, onMovePhoto, onRotatePhoto, onMoveTarget, 
                   style={{ width: g.photoW, height: g.photoH, objectFit: spec && photoShape(spec, i) === 'native' ? 'contain' : 'cover', borderRadius: g.fr.shape === 'rounded' ? `${Math.max(0, g.fr.radius - 4)}%` : g.fr.shape === 'circle' ? '50%' : undefined, background: g.fr.color, ...look }} />
               : <img src={collagePhotoUrl(photo)} alt="" draggable={false} loading="lazy"
                   style={{ width: g.photoW, height: g.photoH, objectFit: spec && photoShape(spec, i) === 'native' ? 'contain' : 'cover', borderRadius: g.fr.shape === 'rounded' ? `${Math.max(0, g.fr.radius - 4)}%` : g.fr.shape === 'circle' ? '50%' : undefined, background: g.fr.color, ...look }} />}
+            {/* The photo's own line of text. A child of the mat, on purpose: it then rides
+                the entrance, the resting tilt, the depth dim, the opacity and the shape mask
+                for free, which is exactly where the render puts its drawtext — right after the
+                mat is padded, before all four are applied to it. See `caption_filter()` in
+                backend/app/collage.py and `captionLayout()` here: same five numbers. */}
+            {spec && (() => {
+              const cap = photoCaption(spec, i)
+              if (!cap) return null
+              const lay = captionLayout(cap, g.wPx, g.matH, g.photoH, g.border, g.bottom)
+              const band = cap.style === 'band'
+              const outline = cap.style === 'outline'
+              // The three alignments are the three drawtext `x=` expressions: centred text in
+              // a full-width box, or the box itself pushed to one side by the same pad. A band
+              // shrinks the box to its text so the background hugs the line, which is what
+              // drawtext's `box=1:boxborderw=` paints.
+              const box = lay.align === 'left' ? { left: lay.pad, right: 'auto', textAlign: 'left' as const }
+                : lay.align === 'right' ? { left: 'auto', right: lay.pad, textAlign: 'right' as const }
+                  : { left: 0, right: 0, textAlign: 'center' as const, ...(band ? { width: 'fit-content', marginInline: 'auto' } : {}) }
+              return <span className={`collage-caption${band ? ' band' : ''}${outline ? ' outline' : ''}`}
+                           style={{ ...box, top: lay.y, fontSize: lay.size, lineHeight: 1, color: cap.color,
+                                    maxWidth: g.wPx - 2 * lay.pad, display: band ? 'inline-block' : 'block',
+                                    fontFamily: fontStack(cap.font || (item as { fontFamily?: string }).fontFamily || 'Caveat'),
+                                    textShadow: outline ? `0 0 ${Math.max(1, lay.size / 8)}px #fff, ${Math.max(1, lay.size / 12)}px 0 0 #fff, -${Math.max(1, lay.size / 12)}px 0 0 #fff, 0 -${Math.max(1, lay.size / 12)}px 0 #fff, 0 ${Math.max(1, lay.size / 12)}px 0 #fff` : undefined }}>
+                {cap.text}
+              </span>
+            })()}
             {tape && <span className="collage-tape" aria-hidden />}
             {pinDot && <span className="collage-pin" aria-hidden />}
           </div>

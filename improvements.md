@@ -3,6 +3,35 @@
 - do a thorough deep internet search to see if there are any more new photo animations possible in the "photo collage" for the photo to appear / disappear (also check within the existing transitions, if they can be used for individual photos). if the number of animations become too big propose a new interface/gui for the user. also provide a random option.
 for both items first give options before changing code
 
+- photo collage: **the second interface is in, and a photo can now decide four things for
+  itself.** `src/CollageEditorV2.tsx` is a separate popup for the same slide — the picture on
+  top, the photos in a strip under it, one four-boundary timing bar per photo in that same
+  order, and the picked photo's own settings beside them — mounted behind a remembered toggle
+  (`slideshow.collageEditorV2`, off by default) with a **New editor** / **Original editor**
+  button in each head, and it reuses `CollageSlideStage` rather than redrawing a preview, so
+  "the same preview" is literal. Both interfaces share `collageCore.ts` and
+  `CollageLaneMath.ts` (`COLLAGE_BG_FITS` moved into the core so there is one table). On the
+  photo itself: **opacity** (`colorchannelmixer=aa=`, before the shadow split, so a
+  half-visible photo casts a half-visible shadow), **flop / flip** (`hflip`/`vflip` between the
+  crop and the scale, so the mat, the frame and the mask stay upright around a turned picture;
+  the preview folds it into `scaleX(±1)` plus a half turn), **hide** (every overlay of that
+  sprite refused with `enable='lt(t,0)'`, and a hidden photo no longer holds the slide open),
+  **lock** (editor state: the save gates keep it, the render never reads it), a **caption** —
+  one line painted on the sprite right after the mat is padded, so it arrives, dims, fades and
+  is masked with its picture, and in the preview it is a child of the mat and needs no
+  per-frame code — and **depth / Ken Burns / sway** as tri-state per-photo switches (an
+  explicit `false` is kept, because it is an answer to the pile, not a default). The last
+  change here is to the **transition handle**: the join hangs an outgoing handle off every
+  slide for the xfade to dissolve with, and for a collage those frames were bare background —
+  a crossfade out of a mosaic faded from an empty frame. `collage_graph` now derives that
+  handle and lets *unauthored* departures drift into it; a photo with its own `leave`/`until`
+  still ends to the millisecond, the slide's length is unchanged, and a slide rendered without
+  a handle produces exactly the bytes it did before. New tests: `test_collage_photo_extras.py`
+  (13), `test_collage_photo_captions.py` (27 — including a node twin against `captionLayout()`
+  and two FFmpeg renders that count the ink: 0 dark pixels on an uncaptioned mat, 1177 on a
+  captioned one, in the band under the picture). Details in `docs/photo-collage.md`
+  ("What a single photo can decide for itself").
+
 
 2026-10-09
 - 
