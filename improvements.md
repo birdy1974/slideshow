@@ -37,6 +37,35 @@ for both items first give options before changing code
   captioned one, in the band under the picture). Details in `docs/photo-collage.md`
   ("What a single photo can decide for itself").
 
+- is there any new functionality in fotomagico (https://fotomagico.com/manual/?v=6&l=en)
+  app that we can integrate in our slideshow application? first investigate and advise
+  before changing the code. **Advised, no code changed.** Went through the manual's guides
+  and reference pages (layer animation, finetuning timing, audio, masks, effects, chapters,
+  snippets, maps, the stage and storyboard, and the Animation / Audio Marker / Narration /
+  Missing Files assistants) and diffed every feature against this branch —
+  `docs/fotomagico-6-feature-options.md`. The headline is that most of the list is *not* a
+  gap: FotoMagico is a stage compositor of authored start/finish keyframes and we are a
+  generative cascade, and on the raw controls we are ahead (133 GL ports plus native
+  `xfade` with per-parameter editors and `cubic-bezier` easing **on the transition
+  itself**, 72 text effects with per-word and per-character splits against its "fade in at
+  start, fade out at finish", beat-synced arrival against its "Continue: At Audio Marker",
+  ducking envelopes and transition-tied audio fades already in `renderer.py`). What is
+  worth taking is eight small **affordances** (Tier A: name the motion curve the engine
+  already knows, an "Ends at" destination, a draggable fix-point on the stage, Match/Copy
+  generalising the look-steal, split-at-playhead, named slides plus MP4 chapter atoms,
+  scrolling credits and a ticker, and a missing-media pre-flight that extends
+  `diagnostics.py`), then a Tier B (effects as a stack, Film/Video looks, blend modes,
+  image masks off the existing `alphamerge` path, snapping, a bulk Animation Assistant,
+  three audio lanes, a marker studio, multi-slide snippets). And three deliberate
+  refusals with substitutes: **map slides** become a route drawn on the user's own map
+  picture with pins from EXIF GPS — no tile licence, no network egress from the NAS;
+  **AI point-of-interest** becomes classical luminance/edge saliency, no bundled model;
+  **background removal** is skipped outright (170 MB of weights on a DS918+). Also flagged
+  two habits rather than features: the manual states the *audio* consequence of every
+  transition type (our registry has no audio field, and `soundtrack_fade_window()` ignores
+  which transition sits in the handle), and it puts its warnings *in the storyboard*
+  instead of a dialog, where we currently answer with a 422 after Render.
+
 
 2026-10-09
 - 

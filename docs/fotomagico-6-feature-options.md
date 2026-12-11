@@ -1,0 +1,303 @@
+# FotoMagico 6 — what it has that we don't, and what is worth taking
+
+Research pass over the FotoMagico 6 manual (`fotomagico.com/manual/6/en/`: guides
+*Layer Animation*, *Finetuning Timing*, *Using Audio*, *Maps*, *Snippets*, *Using
+Effects*, *Using Masks*, *Using Chapters*, *Working in the Stage*, *Working in the
+Storyboard*, plus the reference pages for *Slide Options*, *Transition Options*,
+*Image/Text/Audio/Map Options*, *Effects*, *Animation Assistant*, *Audio Marker
+Assistant*, *Narration Assistant*, *Missing Files Assistant*). Compared against this
+branch's actual code — `registry/transitions.json` (133 GL transitions + the native
+`xfade` set), `registry/picture-filters.json` (12 primitives + grouped presets),
+`registry/text-effects.json` (72 entrances/motions/exits), `backend/app/collage.py`,
+`backend/app/renderer.py`, `backend/app/picture_crop.py`, and the editors in `src/`.
+
+**No code was changed for this document.** It ends with a recommended shortlist and an
+explicit do-not-do list; pick from it and that becomes the work order.
+
+---
+
+## 1. Framing: why most of the list is *not* a feature gap
+
+FotoMagico is a **stage compositor with authored keyframes**: a layer has a *start
+state* and a *finish state* (position, zoom, rotation, mask) and the animation is the
+interpolation the author drew. Our app is a **generative cascade**: an author sets
+*intent* (`size`, `timing`, `reveal`, `exit`, `animation`, `look` — on / auto / off) and
+`collage_graph()` synthesises the arrangement, the ladder, the entrances, the departures
+and the transition handle. That difference decides which FotoMagico ideas transfer.
+
+Three conclusions up front:
+
+1. **Where FotoMagico is "more controls", we are already ahead.** It ships about twenty
+   transitions; we ship 133 GL ports plus native `xfade`, with per-transition parameter
+   editors (`src/transitionControls.tsx` → `GLParamControls`, `EasingSelect`) and easing
+   *curves on the transition itself* — FotoMagico has none of that. Its text animation is
+   "fade in at start, fade out at finish"; ours is 72 named effects with per-word and
+   per-character splits, karaoke sweeps, typewriter and lower-thirds. Its "Continue: At
+   Audio Marker" is our `arrive: 'beat'` against `/api/media/beats`. Its automatic audio
+   fades ("same as the visual transitions above them") are `soundtrack_fade_window()`.
+   Nothing to do.
+2. **The real gaps are *affordances*, not capabilities.** The four that matter most —
+   a speed curve with delays, a pan fix-point you can see and drag, a cut at the playhead,
+   and named slides — all sit on top of numbers we already store. They are cheap and they
+   are the reason an editor *feels* professional.
+3. **The two headline features that are genuinely missing (map slides, AI background
+   removal) are the two that fit this architecture worst** — one needs a tile provider
+   with a licence and network egress, the other a bundled neural model on a NAS. Section 5
+   proposes honest substitutes for both.
+
+---
+
+## 2. The full comparison
+
+Cost: **S** ≈ one sitting including parity tests, **M** ≈ a day across both engines,
+**L** ≈ multi-day. "Ours" names the code that already exists.
+
+### Animation
+
+| FotoMagico | Ours today | Gap | Cost | Verdict |
+| --- | --- | --- | --- | --- |
+| Start/finish geometry per layer (position, zoom, rotation) | Freeform photos carry `x, y, zoom, rotate, tilt, flipH, flipV` for the *settled* state; the ladder + `motion` generate the path; per-photo `focus.at` is the authored exception | No *destination* keyframe | **M** | **Take it** — as an optional "Ends at", not a rewrite (A2) |
+| **Animation Speed curve**: bezier on the animation bar, draggable points, Linear/Ease presets | Eight named curves (`settle3`, `settle2`, `smooth`, `one-smooth`, `one-back`, `bow`, `hinge`, `recip`) already drive every geometry entrance in both engines — `_geom_curve()`/`_geom_expr()` in `collage.py:1241-1300` and `EASE`/`geomValue()` in `collageCore.ts:83-117`, twin-tested by `tests/test_collage_twin.py`. The **generator** picks the curve; the person cannot | No authoring UI, no delay, no bezier | **S–M** | **Take it** (A1) — the engine exists, so this is only a picker plus two numbers |
+| **Initial delay / final delay** ("the photo starts moving only after …") | Partially: `focus.at` sets *when*, `hold` sets how long, the handle sets the tail. No dead time *inside* the motion | Yes | **S** | **Take it** — fold into A1 as the curve's first and last control points |
+| Curve points **snap to the transition intervals**, and the bar shades the incoming/outgoing handles so animation can be confined to the clean middle | `CollageTimingBars` draws the real windows; the V2 bar prints `→ handle 0.6 s` (added this session) | No shading, no snapping | **S** | **Take it** with A1 |
+| **Fix-point indicator** in pan-and-zoom: a white circle on the stage marking the spot that never moves | `focus` is computed and honoured, but the preview shows no marker | Yes | **S** | **Take it** (A3) — it turns an invisible number into a drag |
+| Animation Assistant: batch auto-animate for images / video / text; speed; zoom in/out/alternating; pan L/R/U/D/alternating; Fill vs Fit; panorama + portrait rules; credits scroll | Per-aspect "Automatic" already exists (`autoArrangement`, `autoTiming`, `autoReveal`, `autoExit`, `autoAnimation`, `autoSize`, `autoLook`, `autoFocus`), plus `Kollage`-style rolls and `CollageArrangementThumb` | The *bulk* UI over selected slides, and direction pickers | **M** | **Take later** (B6) — the engine is done, this is a dialog |
+| **AI point-of-interest detection** for zoom targets (6.6) | Nothing; `focus` comes from centre-of-interest heuristics | Yes | **M–L** | **Substitute** (C2) — saliency from luminance/edge energy, no model |
+| Masks: rectangle/oval, **Feather**, **Opacity**, animated independently of the layer, and **grayscale image masks** (6.4) | 15 frame shapes, `radius`, `feather` on mask reveals (`collageCore.ts:844`), mask *reveals* as entrances/exits, and `alphamerge`+`maskedmerge` machinery in `picture_crop.py` for lasso cut-outs | A mask the user can position/resize/rotate and animate, and an image as a mask | **M** | **Take later** (B4) — the FFmpeg half is already written |
+| Blend modes per layer | Pile compositing is plain alpha (`blend` appears once in `collage.py`) | Yes | **S–M** | **Take it** (B3) — CSS `mix-blend-mode` makes the preview free |
+| Snapping to stage edges, centres and other layers (green/yellow guides, Ctrl to disable) | Freeform drag with no guides | Yes | **M** | **Take later** (B5) |
+| Copy/Paste **Geometry** and Copy/Paste **Effect** between layers | The V2 panel already *derives* "Look: picture of slide 3" from existing fields (`lookSourcePhotoId`) — the concept is in the codebase, ungeneralised | No menu, no cross-slide match for timing/transition/arrangement | **S** | **Take it** (A4) |
+| Fill vs Fit stage, fill by default for panoramas; fit portrait images by height and let the viewer pan | `CollageBgFit` (`cover/contain/stretch/tile/blur`), `fit='cover'` per photo | Aspect-aware defaults | **S** | Fold into A1/B6 |
+
+### Timing
+
+| FotoMagico | Ours today | Gap | Cost | Verdict |
+| --- | --- | --- | --- | --- |
+| Lower edge = duration, upper edge = transition duration; **total show length unchanged when only a transition changes** | Exactly the cascade + the handle work just committed; `window_end`, `gone_at`, `first_arrival` | — | — | Already ours |
+| **`C` cuts the slide under the playhead into two** (images, titles, video) | No split anywhere (`duplicateItems` is the nearest). `docs/karaoke-timing-editor.md` wanted it for karaoke | Yes | **S** plain slides, **M** collages (windows must be re-based, `leave` preserved) | **Take it** (A5) |
+| Three audio tracks (Music / Ambience / Narration) with per-track volume, **ducking** (percentage), fade in/out defaults tied to the transition above, waveform in the timeline, trim, mute original movie sound | `soundtrack.tracks[]` with volume, kept range, fade windows, and real ducking envelopes around movies with original sound (`renderer.py:3090-3183` — the code even documents a ducking leak it fixed) | Only one music bed conceptually; no manual duck amount, no per-track ambience lane | **M** | **Take later** (B7) — worth a *user-settable* duck depth now |
+| **Audio Marker Assistant**: waveform, automatic **BPM + offset** analysis, manual tap (M), marker active/inactive, ⌥-drag offset, ⌘-drag equidistant, every 2/4 bars, then all slides switch to "At Audio Marker" | `/api/media/beats` + `renderer.detect_beats` + the `beat-sync` switch group + `arrive: 'beat'` | No editor for the markers, no offset/bar-multiple, no "apply to all slides above" | **M** | **Take later** (B8) — the analysis exists, the studio does not |
+| **Continue: Interactive (→)** — hold the picture until a key or click while audio plays; storyboard shows time / "→" / "♫" | No equivalent; an export is a fixed MP4 | Yes, in the **browser player** only | **S** | **Take later** (D3), low priority |
+| Slide **name** + storyboard **annotation** + "Show Visual Order" to judge duration without watching | Slides are unnamed in the data model (`CollageSlideStage: slide ${slide + 1}`) | Yes | **S** | **Take with** A6 |
+
+### Text and effects
+
+| FotoMagico | Ours today | Gap | Cost | Verdict |
+| --- | --- | --- | --- | --- |
+| Effects are a **stack** per layer *and* per slide, non-destructive, parameterised, exclusive groups (Blur/Comic/Watercolour/Etching/Woodcut; Film/Video) | One **preset + adjust sliders** per item (`usePictureLook`, `resolveLook`, `picture_look()`), 12 primitives, CSS↔FFmpeg parity | Not composable: B&W **and** grain **and** vignette in a chosen order is one preset today | **M** | **Take later** (B1) |
+| Colour correction, B&W, Sepia, Vignette, Blur, Pixelate | `brightness, contrast, saturation, grayscale, sepia, hueRotate, warmth, vignette, softness, sharpen, pixelate, invert` | Parity, plus we have warmth/sharpen/invert it lacks | — | Done |
+| **Film** (grain, scratches, blotches, jitter, flicker — animated over time) and **Video** (interlace) | `noise` is used in the renderer; no animated grain/jitter/scanline preset | Yes | **M** | **Take it** (B2) — the family-archive money shot |
+| Comic, Watercolour, Etching, Woodcut | Nothing | Yes | **M–L** | **Skip** for now (D4): FFmpeg approximations of these look bad, and bad beats absent |
+| Lens distortion correction | Nothing | Yes | **S** | **Skip** (niche; `lenscorrection` is available if anyone ever asks) |
+| **Background Removal AI** | Nothing | Yes | **L** | **Skip** (C3) — needs an ONNX model on the NAS |
+| Text options: **background/border/shadow** per text layer; character vs word animation; per-line start/finish delays; **scrolling** credits and "stock ticker" | 72 effects incl. `lower-third`, `typewriter`, `word-by-word`, `split-*`, `karaoke-sweep`; ASS/Karaoke rendering with borders and shadows | Vertical scroll (credits) and horizontal ticker | **S–M** | **Take it** (A7) — two motion primitives, huge in practice |
+| Per-photo caption with its own font | Shipped this session (`clean_caption`, `caption_fontfile()`, FontPicker) | — | — | Done |
+| Masks on text layers | Shape masks live on photos, not text | Yes | **M** | Defer |
+
+### Whole slide types
+
+| FotoMagico | Ours today | Gap | Cost | Verdict |
+| --- | --- | --- | --- | --- |
+| **Map & travel-route slides**: Map Assistant (region search, click-to-place route, ⌃-click waypoints, style, line width, animated route), map options (zoom, angle, rotation animation, scale bar, attribution), "map covers whole show", 100s of animated routes | Nothing (no tile source, no route model) | Everything | **XL** | **Substitute** (C1) — route-on-the-user's-own-map from EXIF GPS |
+| Chapters: flag a slide, menu navigation in exported shows | Nothing | Yes | **S–M** | **Take it** (A6) — MP4 chapter atoms + player ticks |
+| Snippets: prebuilt *groups* of slides with transitions/animations, inserted after the selected slide; plus music packs | `COLLAGE_LAYOUTS`, look presets, theme/preset chips — all single-slide | Multi-slide templates | **M** | **Take later** (B9) |
+| Printing, iPhoto books, AVCHD, multiple video sizes | Out of scope for a browser + FFmpeg app | — | — | **Skip** |
+| Standalone Player export, Boinx Connect, iPad transfer, downloads | Web player + MP4 + `/output` download | — | — | **Skip** (D5) |
+| Missing Files Assistant: locates renamed/moved media by *same name, same size* in other folders | Paths are validated at submit and raise a 422 (`main.py:101-138`); no pre-flight, no relink | Yes | **S–M** | **Take it** (A8) — on a NAS, volumes move |
+
+---
+
+## 3. Recommended shortlist — Tier A
+
+Each one is small, sits on machinery that already exists, and closes a gap the manual
+treats as core. In the order I would do them.
+
+**A1 — Per-photo motion shaping: name the curve, add the delays.**
+This is the cheapest high-end feature on the list, because **the curve engine already
+exists and is already twin-tested**: `_geom_curve()`/`_geom_expr()` know eight shapes
+(`settle3`, `settle2`, `smooth`, `one-smooth`, `one-back`, `bow`, `hinge`, `recip`) and
+`src/collageCore.ts` has the same table, `tests/test_collage_twin.py` holding Python and
+TypeScript to the same numbers. Today the *generator* chooses the curve per entrance kind;
+nobody can ask for one. So:
+
+- a **Curve** picker on the Timing row of the V2 panel — the eight names the engine
+  knows, tri-state like every other per-photo switch (`Auto` = today's behaviour), stored
+  on the photo and passed to `photo_motion()`/`add_motion()` instead of the generated pick;
+- two delays, `focus.move.in` and `focus.move.out`, which are the first and last control
+  points of FotoMagico's curve doing the same job with numbers instead of dragging;
+- and the bar treatment: shade the incoming handle, the clean middle and the outgoing
+  handle on `CollageTimingBars` (the widths are already known from `window_end` and the
+  handle this session added), snapping curve edits to those boundaries.
+
+Do **not** bolt a bezier editor on in the same change. The app has two easing grammars
+already — the nine named curves, and `cubic-bezier(...)` strings that reach the patched
+FFmpeg's `xfade …:easing=` (`renderer.py:370`, `src/transitionCatalog.ts:50`,
+`transitionEasing` in `src/App.tsx`) — and a bezier handle editor should unify them rather
+than become a third. Ship the picker first; the draggable curve is a follow-up with the
+same data. Everything is a function of the normalised progress that is already computed, so
+there is no new time base and no new graph edge; test as `MotionCurveTest` with the usual
+exact Python↔node comparison.
+
+**A2 — "Ends at": a destination override.**
+Optional per-photo `{x, y, zoom, rotate}` that replaces only the *end* of the generated
+ladder path, keeping the generated start. This is the 20 % of FotoMagico's start/finish
+model that costs us nothing, and it preserves the cascade's promise: leave it empty and
+the machine still animates the photo for you. Preview is a transform interpolation;
+render is `zoompan`/`scale`+`rotate` expressions off the same curve. Do it after A1,
+because the curve is what makes it not look like a jump.
+
+**A3 — Fix-point marker on the stage.**
+Draw the point that does not move: for a pan it is the invariant point of the
+start→finish transform (A2 makes it non-trivial; with only the ladder it is the photo's
+`focus`), as a white ring like FotoMagico's, clickable/draggable to set `focus`. Cheap,
+obvious, and the first thing a person reaches for when a Ken Burns pan "looks off".
+
+**A4 — Match / copy, generalising the look-steal we already have.**
+A "Match" row in the V2 panel: copy this photo's *look*, *geometry*, *timing* or
+*effects* from any other photo in the show (`lookSourcePhotoId` is the existing
+prototype of exactly this), and a slide-level "same transition as previous". These are
+derived values, so there is nothing new to serialise and nothing to keep in sync.
+
+**A5 — Split at the playhead (`C`).**
+Plain slides: halve the item, copy its transition to the join with a cut. Collages:
+clip every photo's window to the half, convert the *unauthored* half-seconds to authored
+`until`/`leave` values so the two halves still land where the original did (the cascade
+is relative to the slide start, so a naive split shifts every photo by half a duration —
+this is the part that needs tests), and keep `last_photo_gone()` honest across both.
+
+**A6 — Named slides + chapters.**
+`slide.name` (shown instead of "Collage slide 4" in `CollageSlideStage`, the timeline
+chip and the storyboard) and `slide.chapter: boolean`. Export: write an ffmetadata file
+and mux chapter atoms (`-i meta.txt -map_metadata 1`) — one FFmpeg input, no re-encode.
+The web player gets chapter ticks on the scrub bar. Long family shows are the use case,
+and this is also the missing UI for the timing work: a named slide is a slide you can
+find.
+
+**A7 — Two missing text motions: scrolling credits and the ticker.**
+Both are a single `y`/`x` ramp on an ASS or drawtext layer we already build, with
+Fill-vs-Fit semantics for long text. FotoMagico's own description ("a single line can
+scroll right to left like a stock ticker on newscasts") is the cheapest recognisable
+motion there is, and it composes with the karaoke work already shipped.
+
+**A8 — Missing-media pre-flight and relink.**
+`GET /api/media/check` walking the project for `path`/`url` fields against
+`settings.media_roots`, returning `{slide, photo, path, ok, candidates[]}` — candidates
+matched by *name + size + mtime*, exactly FotoMagico's rule. `backend/app/diagnostics.py`
+already enumerates the roots and reports per-file probe results, so this is an extension
+of an existing surface rather than a new subsystem; the missing half is that it is asked
+about the *system*, never about *the open project*. A badge in the footer, and a popup with
+one-click relink. Today a moved volume produces a 422 minutes after the person presses
+Render.
+
+---
+
+## 4. Worth doing after Tier A — Tier B
+
+**B1 — Effects as a stack.** Ordered list of effects per photo and per slide, replacing
+the single preset. The honest cost is not FFmpeg (chains are already built) but the
+preview: grain, jitter and scanlines cannot be expressed in CSS, so either the preview
+degrades to "approximately this" or those effects need a canvas/SVG path — which breaks
+the parity guarantee every previous session's tests defend. Do it with the *parity
+machine* in mind: pick a set of effects CSS can represent exactly, ship the stack, and
+keep the model ones out until the preview can lie less.
+
+**B2 — Film and Video looks.** Grain + jitter + flicker + scratches on stills, scanlines
+for the old-video one. Parameterised `noise`, `hue`/`curves` driven by `t`, a periodic
+`overlay` of a scratch texture, `tblend`. Two presets in the existing registry, so the
+editor and the CSS preview both get them for free where they can.
+
+**B3 — Blend modes per photo.** `mix-blend-mode` in the preview, `blend=all_mode=` /
+pre-multiplied `overlay` in the graph. Double exposures and duotone washes without a new
+concept.
+
+**B4 — Masks as a first-class effect, including an image as a mask.** Reuse
+`lasso_mask_pgm()`/`alphamerge` from `picture_crop.py`; accept a grayscale picture from
+the library; animate position/zoom/rotation only (FotoMagico's own constraint).
+
+**B5 — Stage snapping and alignment guides** in the freeform editor: stage edges and
+centres (green), other photos' edges and centres (yellow), Ctrl to suppress.
+
+**B6 — Animation Assistant as a bulk dialog over the switches we already have**
+(selection → zoom direction, pan direction, speed, fill vs fit, apply; portrait/panorama
+rules; and "the same rules apply to newly inserted media"). Mostly UI.
+
+**B7 — Three audio lanes and a user-set duck depth.** The envelope math exists; what is
+missing is a Music / Ambience / Narration lane model and a percentage.
+
+**B8 — Marker studio.** Waveform, automatic BPM + offset with a preview, tap-to-add on
+beat (M), inactive markers, ⌥-drag offset, ⌘-drag equidistant, every 2/4 bars, then
+"apply to the slides above" — which in our terms means writing `arrive: 'beat'` and
+re-solving the cascade. `detect_beats` already gives the raw data.
+
+**B9 — Snippets: multi-slide templates.** A template expands into N slides inserted
+after the selection. Data model first (`snippet: slides[]` in a registry), UI second.
+
+---
+
+## 5. Substitutes, and what to leave alone — Tier C
+
+**C1 — Instead of map slides: a route on *their* map.** FotoMagico's Map Assistant is
+its most loved feature and the worst fit here: live tiles mean a licensed provider and
+network egress from a NAS that is often offline, plus attribution rules. The 70 %
+version: the user supplies a background picture (a screenshot of Google Maps, a paper-map
+scan, a hand-drawn route) and we place **pins from EXIF GPS**, then animate a line between
+them with the same curve machinery as A1, with a scale bar the user calibrates once.
+`collage.py` already opens Exif for orientation, so the tag reader is a small addition
+rather than a new dependency. Offline, no licence,
+and it keeps the "my holiday" story the feature actually exists for.
+
+**C2 — Instead of AI point-of-interest: classical saliency.** For each photo, score
+candidate windows (thirds grid plus a coarse sweep) by edge energy / gradient variance /
+contrast, pick the best, and offer it as `autoFocus`'s smarter sibling — "Auto-focus
+looks at the subject" instead of "at the centre". Pure numpy, no model, no download,
+and it fixes the complaint FotoMagico's feature was added for.
+
+**C3 — Skip background removal.** `rembg`/U²-Net is ~170 MB of weights and a runtime
+dependency in a container that is deliberately light enough to run on a DS918+.
+
+**D1 — Skip a start/finish *rewrite*.** Do not replace the cascade with authored
+keyframes; the cascade is what lets a person build a 60-photo collage show without
+animating anything. A2 buys the useful part.
+
+**D2 — Skip transition-count growth.** Every named transition in FotoMagico's table has a
+ counterpart here: Aperture → `gl_circleopen`, `gl_circle`, `gl_RectangleCrop`; Flash →
+ `fadewhite` (a native `xfade` name on the friendly map at `renderer.py:126-130`, and a
+ collage entrance with its own row at `collage.py:2652`), or `gl_fadecolor` with a white
+ *Colour* parameter; Pixelate → `pixelize` (`collage.py:2670`, `target: mosaic`); Thumb
+ Through → `gl_SimplePageCurl`, `gl_InvertedPageCurl`, `gl_SimpleBookCurl`; Broken TV →
+ `gl_static_wipe`, `gl_StaticFade`; Shuffle → `gl_swap`, `gl_Slides`, `gl_GridFlip`; Cube
+ → `gl_cube`; Twirl → `gl_Swirl`; Flip 3D → `gl_SimpleFlip`, `gl_BookFlip`; Blinds →
+ `gl_windowblinds`, `gl_Bars`; Zoom → `gl_CrossZoom`, `gl_SimpleZoom`, `gl_zoomInOut`. And
+`docs/more-transitions-and-text-effects-options.md` already concluded nothing is missing
+from scriptituk's catalogue. Its softness/angle/direction controls are our existing
+`GLParamControls`.
+
+**D3 — Interactive "press a key" slides only in the web player** (S, low priority; it is
+meaningless in an MP4 and our primary deliverable is an MP4).
+
+**D4 — Skip Comic / Watercolour / Etching / Woodcut.** Without a GPU shader or a real
+painting model, FFmpeg's `edgedetect`/`posterize` approximations look like errors rather
+than styles, and a bad preset in a picker is worse than an absent one.
+
+**D5 — Skip Standalone Player / Boinx Connect / printing / photo books / AVCHD.** They
+are macOS/iOS products and printer integrations, not slideshow grammar.
+
+---
+
+## 6. What they do that we should copy *as a habit*
+
+Two things in the manual are process ideas rather than features, and they explain why the
+product feels finished:
+
+- **Every documented interaction states the audio consequence.** The transition table has
+  a "What happens with the sound?" line for each of the twenty types, and changing a
+  transition type can change the audio mode. Our `registry/transitions.json` has a
+  *group* and a *label*; it has no audio field, and `soundtrack_fade_window()` ignores
+  which transition is in the handle. A `audio: 'crossfade' | 'fade-out-in'` hint per
+  transition group is a ten-line registry change and it is the difference between a
+  soundtrack that follows the picture and one that merely runs under it.
+- **Warnings are placed *in the storyboard*, not in a dialog** (yellow triangle on the
+  transition that cannot work, grey text on a slide shorter than its transition). Our
+  validation is a 422 at submit time. Surfacing the same facts as chips on the timeline
+  rows — we already compute the true duration there — is a much smaller change than it
+  sounds, and it pairs with A5/A8.
