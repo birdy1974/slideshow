@@ -97,8 +97,9 @@ class SecondEditorMountTest(unittest.TestCase):
     def test_the_way_out_is_reachable_and_styled(self) -> None:
         """Three of V2's own hooks were also undefined (`modal-overlay`, `modal-head-actions`,
         `btn primary`) — the last one meant Apply rendered as a plain button. All three now use the
-        classes the rest of the app already has."""
-        self.assertIn("Original editor", self.code, "there has to be a route back, not just in")
+        classes the rest of the app already has. The way across is now a group in both headers
+        (`LookAcrossTest`), so this asserts the route exists rather than its old wording."""
+        self.assertIn("onSwitchEditor", self.code, "there has to be a route back, not just in")
         self.assertIn('className="frame-head-actions"', self.code)
         self.assertIn('className="btn dark small" onClick={onSave}', self.code)
 
@@ -230,3 +231,206 @@ class DeadOwnRuleTest(unittest.TestCase):
 
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()
+
+
+def luminance(hex_triplet: str) -> float:
+    """Relative luminance of a `#rrggbb`, for asking whether ink can be read on its ground.
+
+    Asserting on a colour's *value* rather than on the string that spelled it is the difference
+    between a fence and a wishlist: the bug this guards was `color:#fff` inherited onto
+    `background:#f8f8f5`, which reads as an empty gap in a header, and any text at all in the rule
+    would have satisfied a substring match.
+    """
+    r, g, b = (int(hex_triplet[i:i + 2], 16) / 255 for i in (0, 2, 4))
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+class LookAcrossTest(unittest.TestCase):
+    """Four things were still wrong with the second interface after it wore the app's clothes: a way
+    across nobody could see, animation pickers made of words, an exit list shorter than the engine's,
+    and a preview whose playhead the timing bars could not see. Each is a *visible* defect, so each is
+    fenced on the values that make it visible rather than on the wording that happened to fix it."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.v2 = code_only(_read("src/CollageEditorV2.tsx"))
+        cls.app = code_only(_read("src/App.tsx"))
+        cls.css = _read("src/styles.css")
+        cls.picker = code_only(_read("src/AnimPicker.tsx"))
+        cls.bars = code_only(_read("src/CollageTimingBars.tsx"))
+
+    # ---------------------------------------------------------------- the way across
+    def test_both_headers_offer_the_other_interface(self) -> None:
+        """`btn ghost` inside the dark popup used to paint near-white ink on a near-white chip, so
+        "New editor" was an empty space in the header. A single button is also a poor affordance for
+        a two-way choice: the group marks where you are and highlights the half you can still pick."""
+        for name, source in (("old popup", self.app), ("new popup", self.v2)):
+            head = source[source.index('className="preview-top"'):]
+            group = head[head.index("frame-layout-toggle editor-switch"):]
+            group = group[:group.index("</div>}" if name == "old popup" else "</div>")]
+            self.assertEqual(group.count('className="active"'), 1, f"{name} does not mark which interface you are in")
+            self.assertEqual(group.count("onClick={onSwitchEditor}"), 1, f"{name} offers more than one way across")
+            for token in ("Original", "Bars"):
+                self.assertIn(token, group, f"{name}'s way across lost the {token} half")
+
+    def test_a_ghost_chip_in_a_dark_popup_has_readable_ink(self) -> None:
+        rule = re.search(r"\.frame-editor \.btn\.ghost\{([^}]*)\}", self.css)
+        self.assertIsNotNone(rule, "a dark popup has no rule for its own ghost buttons")
+        body = rule.group(1)
+        back = re.search(r"background:(#[0-9a-fA-F]{6})", body)
+        ink = re.search(r"color:(#[0-9a-fA-F]{6})", body)
+        self.assertIsNotNone(back, "the popup's ghost chip sets no ground of its own")
+        self.assertIsNotNone(ink, "and so its text still inherits the popup's #fff")
+        # Dark ground, light ink, and a gap wide enough to read: `#2a2e27` on `#c9ccc3` clears it,
+        # `#f8f8f5` ground with the popup's inherited `#fff` (contrast 0.83) does not.
+        self.assertLess(luminance(back.group(1)[1:]), 0.25, "the popup's ghost chip is light again")
+        self.assertGreater(luminance(ink.group(1)[1:]), 0.5, "with dark ink on a dark ground")
+        self.assertGreater(luminance(ink.group(1)[1:]) - luminance(back.group(1)[1:]), 0.4,
+                           "the ink is not far enough from its own ground to read")
+
+    def test_the_header_actions_line_up_beside_each_other(self) -> None:
+        """`.preview-top>div` is a column — right for the title, wrong for the actions, where three
+        controls of 28px overflow a 60px bar and the way across sits half outside the header. Both rules
+        have the same specificity, so the fix is only a fix because it comes later in the sheet: an
+        editor that reorders the file silently puts the popup's header back in a column."""
+        column = self.css.index(".preview-top>div{")
+        row = self.css.index(".frame-head-actions{flex-direction:row}")
+        self.assertLess(column, row, "the row rule no longer wins on document order")
+        self.assertIn(".cv2-row .transition-chip{", self.css, "the browser chip is back to width:100% in a compact row")
+
+    # ------------------------------------------------------- the animation pickers
+    def test_the_animation_pickers_are_the_live_browser(self) -> None:
+        """Every entrance and exit in this popup is the app's `AnimPicker`: a tile drawn by
+        `photoState()` — the same function the preview and the MP4 sample — grouped, searchable,
+        favouritable. A `<select>` cannot show a move, and worse, it fixes the answer to whatever
+        list of ids the file happened to enumerate."""
+        self.assertEqual(self.v2.count("<AnimPicker"), 4,
+                         "the popup wants a browser for entrance and exit, at the collage and per photo")
+        # Twice, not once: the popup asks "how does it leave" in two places (this photo, and the pile),
+        # and an out-phase browser that lost its `phase` would silently offer arrivals in both.
+        self.assertEqual(self.v2.count('phase="out"'), 2, "one of the two exit pickers is back to arrivals")
+        self.assertIn("from './AnimPicker'", self.v2)
+        # and the words-only pickers it replaced are gone, not merely joined by better controls
+        self.assertNotIn("COLLAGE_ANIM_IDS_ALL.map(id => <option", self.v2, "a text entrance list is back")
+        self.assertNotIn("COLLAGE_EXIT_ROWS.map(row => <option", self.v2, "a text exit list is back")
+        self.assertNotIn("COLLAGE_ANIM_IDS_ALL", self.v2)
+
+    def test_an_exit_is_any_arrival_read_backwards(self) -> None:
+        """The complaint was "there are more exit animations in the old interface". The reason the new
+        one caught up is not a longer list in the popup — it is that the popup now asks the same
+        question the old one asks, and the browser's out-phase answers it with the whole catalogue.
+        So the fence is on the browser's own list, because a second, smaller exit table anywhere is
+        exactly the drift that made the two editors disagree."""
+        self.assertRegex(self.picker, r"const rows = out \? \[[^\]]*collageAnimRows\(\)[^\]]*EXIT_ROWS[^\]]*\]")
+        self.assertIn("COLLAGE_EXIT_ROWS.map", self.picker, "the five departures of their own are not in the browser")
+        for source, where in ((self.v2, "the new popup"), (self.app, "the old popup")):
+            self.assertNotIn("<option value={row.id as CollageExit}", source, f"{where} grew its own exit list")
+
+    def test_the_shape_and_frame_pickers_carry_names_and_hints(self) -> None:
+        """`COLLAGE_SHAPES` in the core is a list of ids; the popup's tables are the ones with a label
+        and a hint per id. Rendering the raw ids is why this popup's controls read like a different
+        product, and it quietly loses entries too (`CollageShape` order differs from the picker's)."""
+        self.assertIn("from './App'", self.v2)
+        for table in ("COLLAGE_SHAPES", "COLLAGE_FRAMES", "COLLAGE_STICKERS", "COLLAGE_CAMERAS",
+                      "COLLAGE_MOTIONS_UI", "COLLAGE_LOOK_ANIMS_UI", "ANIM_FAMILY_LABEL"):
+            self.assertIn(table, self.v2, f"the new popup no longer reads the app's {table}")
+            self.assertRegex(self.app, r"export const %s" % table)
+        for site in re.findall(r"COLLAGE_SHAPES\.map\(s =>[^\n]*", self.v2):
+            self.assertIn("s.label", site, "a shape picker is showing the raw id again")
+            self.assertIn("s.hint", site, "and no hint to say what it means")
+        self.assertGreaterEqual(len(re.findall(r"COLLAGE_SHAPES\.map\(s =>", self.v2)), 2,
+                                "both shape pickers (the photo's and the collage's) read the table")
+
+    # ------------------------------------------------------------- the rest of the settings
+    def test_the_settings_the_other_popup_has_are_here_too(self) -> None:
+        """Every pile-wide field the shipped editor writes. `setSpec({...})` is the one door both
+        popups write through, so a field absent here is a setting that cannot be reached from this
+        interface at all — and the MP4 already reads all of them."""
+        for field in ("hold", "beatSync", "stickers", "camera", "seed", "animDir", "animSpeed",
+                      "exitSpeed", "exitReverse", "animFamilies", "animOneOfEach", "animSeed",
+                      "randomSizeMin", "randomSizeMax", "backgroundFit", "gap", "slot"):
+            self.assertRegex(self.v2, r"%s[?]?: " % field, f"{field} is not writable in the new interface")
+        # The three pile-wide effects are written through one map, so the field names reach `setSpec`
+        # as `[key]` — this asks that the list feeding the write carries all three AND that the write
+        # is in the same block, which is what a "one switch was dropped" edit would break.
+        # the pile-wide row, not the per-photo one above it (both list the same three names; only this
+        # one writes them onto the spec)
+        trio = self.v2[self.v2.index("[['depth', 'Depth push-back'"):]
+        trio = trio[:trio.index("</div>")]
+        for field in ("depth", "kenBurns", "sway"):
+            self.assertIn("'%s'" % field, trio, f"the pile-wide {field} switch is gone")
+        self.assertIn("setSpec({ [key]:", trio, "the switches are listed but never written")
+        # Two occurrences each: the helper has to be *defined* and actually *used*. `onChange={setAllWaits}`
+        # passes the function by reference, so a "must contain a call" test would fail on correct code —
+        # and dropping the use while keeping the definition is precisely the edit this has to catch.
+        for write in ("setFrame", "setAllSizes", "setAllWaits", "spreadEvenly", "resetSizes",
+                      "reanalyseBeats", "BeatStudioPanel", "NumberStepper", "AnimPicker"):
+            self.assertGreaterEqual(self.v2.count(write), 2, f"the new interface defines {write} and never uses it")
+        # the arrangement's position tools write `slot`, the field the strip's drag writes too
+        for tool in ("reversePositions", "randomPositions"):
+            self.assertGreaterEqual(self.v2.count(tool), 2, f"{tool} is defined and never offered")
+        self.assertIn("roll('enter', true)", self.v2, "no random entrance roll for the whole collage")
+        self.assertIn("roll('exit', true)", self.v2, "no random exit roll for the whole collage")
+        self.assertIn("livePatch({ text:", self.v2, "the slide's own caption line is not editable here")
+        # per-photo lanes this popup did not have
+        for field in ("motion", "motionAmount", "motionDuration", "turnTo", "lookAnim", "delay",
+                      "animDir", "animLock"):
+            self.assertRegex(self.v2, r"'%s'" % field, f"photo's own {field} is not reachable")
+
+    def test_the_beat_studio_is_shared_and_not_reimplemented(self) -> None:
+        """`useCollageBeats` exists so there is one copy of the kept-range maths and one copy of the
+        guard that stops a fresh detection from overwriting hand-placed markers. A second implementation
+        in the other popup loses that guard the first time either file is edited."""
+        self.assertEqual(len(re.findall(r"export function useCollageBeats", self.app)), 1)
+        self.assertEqual(len(re.findall(r"const \[beatStatus", self.app)), 1, "the beat state exists twice in App.tsx")
+        self.assertIn("useCollageBeats({ spec, setSpec, audioTracks, holdStart, audioLoop })", self.v2)
+        # `{false && <BeatStudioPanel …>}` keeps every string above and shows nothing: the panel has to
+        # be mounted behind the switch that turns the feature on.
+        self.assertIn("{spec.beatSync === true && <BeatStudioPanel", self.v2, "the beat studio is not mounted on the switch")
+        self.assertIn("beatsAuthored: false", self.app)
+        # and the mount actually supplies what a beat needs
+        mount = self.app[self.app.index("<CollageEditorV2"):]
+        mount = mount[:mount.index("\n    {")]
+        for prop in ("audioTracks={audioTracks}", "audioLoop={", "holdStart={", "onApplyMarkers={"):
+            self.assertIn(prop, mount, f"the new popup is mounted without {prop}")
+
+    def test_every_section_of_the_old_popup_lands_somewhere_here(self) -> None:
+        """The old popup's twelve groups against this popup's nine. The map is the point: a fourteenth
+        group added there, or a field the new interface stops writing, breaks this test and forces the
+        two lists to be reconciled. It was the absence of exactly this check that let eleven settings
+        groups exist in one interface and not the other."""
+        sections = {
+            "arrangement": "arrangement", "photo-animation": "motion", "photo-exit": "motion",
+            "photo-size-timing": "slide", "beat-sync": "beats", "photo-shape": "arrangement",
+            "frame": "frame", "stickers": "slide", "variation-seed": "slide", "camera": "slide",
+            "caption-optional": "captions", "background": "background",
+        }
+        found = sorted(set(re.findall(r'CollageGroupHead id="([a-z-]+)"', self.app)))
+        self.assertEqual(len(found), 12, "the old popup's section list changed; reconcile the map above")
+        here = set(re.findall(r'<Section id="([a-z]+)"', self.v2))
+        for group, target in sections.items():
+            self.assertIn(group, found, f"the old popup no longer has a {group} group")
+            self.assertIn(target, here, f"the new interface has no {target} section to hold {group}")
+        # and every per-photo lane the old popup can write is reachable here too
+        for lane in ("anim", "animDir", "animSpeed", "animLock", "exit", "motion", "lookAnim", "at", "until"):
+            self.assertTrue("'%s'" % lane in self.v2 or "%s:" % lane in self.v2,
+                            f"photo's own {lane} lane is not reachable in the new interface")
+
+    # ------------------------------------------------------------------ the moving line
+    def test_the_timing_bars_ride_the_preview_clock(self) -> None:
+        """A line that only moves because something re-rendered is a line that lags. The bars subscribe
+        to the stage's own MotionClock and write one CSS variable, which every `.collage-bar-playhead`
+        reads — so the ruler and all fourteen rows show the same frame at the same instant."""
+        self.assertIn("clock={clock ?? undefined}", self.v2, "the bars are not given the preview's clock")
+        self.assertIn("onSeek={at => { pauseRef.current(); clock?.seek(at) }}", self.v2,
+                      "a click on a bar does not move the preview")
+        self.assertIn("onClock={takeClock}", self.v2)
+        # Stable on purpose: the stage hands the clock over from an effect that depends on the callback,
+        # so an inline arrow is a new function every render and the handover never settles.
+        self.assertIn("const takeClock = useCallback(", self.v2)
+        self.assertRegex(self.app, r"useEffect\(\(\) => \{ onClock\?\.\(clock, \(\) => setEditorPlaying\(false\)\) \}")
+        self.assertIn("return clock.subscribe(paint)", self.bars, "the bars do not subscribe to the clock")
+        self.assertIn("'--bar-head'", self.bars, "the line is not driven by the variable the clock writes")
+        self.assertIn("headTimeRef.current.textContent", self.bars, "the line's readout is not updated with it")
+        self.assertRegex(self.css, r"\.collage-bar-playhead s\{[^}]*var\(--lime\)")
+        self.assertRegex(self.css, r"\.collage-bar\.live-head\{[^}]*padding-top")
