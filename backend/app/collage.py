@@ -23,6 +23,7 @@ from .font_registry import font_path
 from .picture_filters import picture_look
 from .filter_values import quote_filter_value
 from .text_effects import ff_escape_drawtext
+from .beats import clean_markers
 from .collage_reveal import (REVEALS, REVEAL_LENGTH, REVEAL_STEPS, geq_alpha, geq_alpha_expr,
                              is_reveal, reveal_alpha, reveal_length, reveal_progress, reveal_quantise,
                              reveal_step_expr)
@@ -3522,6 +3523,12 @@ def normalize_collage(item: dict[str, Any]) -> dict[str, Any] | None:
                 beats_in.append(math.floor(max(0.0, min(600.0, v)) * 1000 + 0.5) / 1000)
     beats_in.sort()
     beats = [b for k, b in enumerate(beats_in) if k == 0 or b - beats_in[k - 1] > 0.001][:1200]
+    # …and the markers the person switched off (`beatsOff`), sanitised the same way and kept out of
+    # the active list by the same tolerance. The studio writes both; the engines read only `beats`,
+    # which is what lets a hidden marker stay in the project without the render ever seeing it.
+    # `beats_off.clean_markers` is the rule, imported so the list is normalised identically here and
+    # in the studio — one clamp, two callers.
+    off_in = [b for b in clean_markers(raw.get("beatsOff")) if not any(abs(b - a) <= 0.001 for a in beats)]
     hold = raw.get("hold")
     try:
         hold = float(hold) if hold is not None and not isinstance(hold, bool) else None
@@ -3576,6 +3583,10 @@ def normalize_collage(item: dict[str, Any]) -> dict[str, Any] | None:
         spec["beatSync"] = True
     if beats:
         spec["beats"] = beats
+    if off_in:
+        spec["beatsOff"] = off_in
+    if raw.get("beatsAuthored") is True:
+        spec["beatsAuthored"] = True
     if raw.get("depth") is True:
         spec["depth"] = True
     if exit_ is not None:

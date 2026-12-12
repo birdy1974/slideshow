@@ -1049,6 +1049,12 @@ export interface CollageSpec {
    *  the soundtrack's detected onsets into this clock and stores the result
    *  here — the render uses the stored list, so preview and MP4 agree. */
   beats?: number[]
+  /** B8: markers the person switched off. Never read by the engines — `beats` is the engine's
+   *  currency — so the strip can show them and switch them back on. */
+  beatsOff?: number[]
+  /** B8: the markers in `beats` are the person's, not the detector's. While this is set the editor
+   *  leaves `beats` alone instead of re-detecting from the music. */
+  beatsAuthored?: boolean
   /** Depth push-back: when a new photo lands, the photos already on the
    *  pile shrink back a little and dim (drop / pop / flip animations). */
   depth?: boolean
@@ -3529,6 +3535,21 @@ export function normalizeCollage (raw: unknown): CollageSpec | undefined {
   }
   beatsIn.sort((a, b) => a - b)
   const beats = beatsIn.filter((b, i) => i === 0 || b - beatsIn[i - 1] > 0.001).slice(0, 1200)
+  // …and the markers the person switched off (`beatsOff`), sanitised by the same three rules and kept
+  // out of the active list by the same tolerance. `backend/app/collage.py` does this identically —
+  // `test_both_normalisers_round_and_validate_the_same_way` is what keeps the two honest — and the
+  // engines read only `beats`, which is what lets a hidden marker stay in the project unseen.
+  const offIn: number[] = []
+  for (const b of Array.isArray(c.beatsOff) ? c.beatsOff : []) {
+    const v = num(b)
+    if (v === undefined) continue
+    offIn.push(Math.round(Math.max(0, Math.min(600, v)) * 1000) / 1000)
+  }
+  offIn.sort((a, b) => a - b)
+  const beatsOff = offIn
+    .filter((b, i) => i === 0 || b - offIn[i - 1] > 0.001)
+    .filter(b => !beats.some(a => Math.abs(a - b) <= 0.001))
+    .slice(0, 1200)
   const rmin = num(c.randomSizeMin)
   const rmax = num(c.randomSizeMax)
   const bgLook = c.backgroundLook && typeof c.backgroundLook === 'object' ? photoLookOf(c.backgroundLook) : undefined
@@ -3561,6 +3582,10 @@ export function normalizeCollage (raw: unknown): CollageSpec | undefined {
     hold: hold !== undefined ? Math.max(0, Math.min(120, hold)) : undefined,
     beatSync: c.beatSync === true ? true : undefined,
     beats: beats.length ? beats : undefined,
+    beatsOff: beatsOff.length ? beatsOff : undefined,
+    // Set by the studio, and the only thing that stops the automatic detector from overwriting a
+    // person's markers the next time the soundtrack changes. Cleared by "Detect from the music".
+    beatsAuthored: c.beatsAuthored === true ? true : undefined,
     depth: c.depth === true ? true : undefined,
     backgroundImage: typeof c.backgroundImage === 'string' && c.backgroundImage ? c.backgroundImage : undefined,
     backgroundBlur: blur !== undefined ? clamp01(blur) : undefined,

@@ -17,11 +17,12 @@ import type { EtaSample, JobKind, RenderRate } from './renderEstimate'
 import type { MediaItem } from './mediaItem'
 import { animHasDirection, animLabelOf, animSpeed, ANIM_FAMILIES, COLLAGE_GEOM_CHOICES,
   COLLAGE_LOOK_ENTRANCE_CHOICES, collageAnimRows, collageShuffle, COLLAGE_EXIT_ROWS, animHintOf, exitChoice, entranceLength, COLLAGE_REVEAL_CHOICES, COLLAGE_REVEAL_GEOM, isCollageReveal, revealMaskStyle, MAX_COLLAGE_PHOTOS, MOTION_AMOUNT_MAX, MOTION_AMOUNT_MIN, MOTION_DURATION_MAX, MOTION_DURATION_MIN, MOVE_RANGE, TURN_RANGE, ZOOM_RANGE_MIN, ZOOM_RANGE_MAX, FOCUS_DEFAULT, COLLAGE_LOOK_ANIMS, COLLAGE_TARGET_MOTIONS, COLLAGE_SCALE_MOTIONS, COLLAGE_TEMPLATES, bgBlurCssPx, bgFitStyle, cameraState, collageDuration, collageTemplate, defaultDelay, arrangementSlots, exitSpeed, exitTotal, frameBorderFrac, frameClipPath, freeDragCenter, freeFromDisplayed, matFilterCss, matHeight, normalizeCollage, photoDelay, photoFrame, photoShape, photoSize, photoStart, photoState, photoAnim, photoAspect, photoLookAnim, photoLookState, photoMatHeight, photoMotion, photoMove, photoTilt, photoTurnTo, photoZoomTo, photoFocus, photoEnd, hasFocus, focusShift, pinAnchor, placements, pointerAngle, rotateDragTilt, rotateKnobLift, scaleAllPhotoSizes, selectionAfterMove, selectionAfterRemove, setPhotoRot, setPhotoSize, slideLocalBeats, type CollageAnim, type CollageAnimFamily, type CollageAnimation,
-  writePhotoWindow,
+  writePhotoWindow, baseDuration,
   captionFontFamily, captionLayout, COLLAGE_BG_FITS, lastPhotoGone, photoCaption, photoHidden, photoEdges, type CollageCaption, type CollageBgFit, type CollageExit, type CollageFrameShape, type CollageLookAnim, type CollageMotion, type CollagePhoto, type CollageShape, type CollageSpec, type CollageStickers } from './collageCore'
 import { MovieEditor, movieIsTrimmed, movieKeptLabel } from './MovieEditor'
 import { CollageEditorV2 } from './CollageEditorV2'
 import { CollageMatchPanel } from './CollageMatchPanel'
+import { BeatStudioPanel } from './BeatStudioPanel'
 import { applySplitPlan, planSplit, SPLIT_MIN } from './slideSplit'
 import { MovieBlurBackdrop, movieBackgroundOf, movieFrameStyle } from './movieFrame'
 import { FILMSTRIP_CELLS, captureFilmstrip, movieFilmstripUrl, moviePreviewUrl, serverMovieDuration } from './filmstrip'
@@ -2369,6 +2370,23 @@ function App() {
   // is a re-timing, and the re-timing is `slideSplit`'s business (see that file): every photo's
   // window is written down as the authored `at`/`leave`/`until` it already evaluated to, so the
   // two halves add up to the show that was there instead of each re-deriving its own.
+  // B8 — the studio's "apply to the slides above": the same two arrays written into every collage
+  // slide before this one. A bulk write of the fields the engine already consumes, not a new model —
+  // the slides above then snap to the same grid without anyone placing it eleven times. The count is
+  // read from `media` rather than from the state updater, because React may run that updater twice
+  // and a toast that says "copied to 6 slides" after copying to 3 is a lie about somebody's project.
+  const applyMarkersAbove = (id: number, patch: { beats: number[], beatsOff?: number[] }) => {
+    if (!patch.beats.length) { notify('Nothing to copy — this slide has no markers yet'); return }
+    const index = media.findIndex(x => x.id === id)
+    const targets = media.slice(0, Math.max(0, index)).filter(x => isCollageItem(x) && x.collage?.photos?.length)
+    if (!targets.length) { notify('No collage slide above this one to carry the markers'); return }
+    const ids = new Set(targets.map(x => x.id))
+    setMedia(items => items.map(x => (ids.has(x.id) && x.collage)
+      ? { ...x, collage: { ...x.collage, ...patch, beatsAuthored: true } }
+      : x))
+    notify(`Markers copied to ${targets.length} slide${targets.length > 1 ? 's' : ''} above`)
+  }
+
   const splitItem = (id: number, at?: number) => {
     const item = media.find(x => x.id === id)
     if (!item) return
@@ -3035,7 +3053,7 @@ function App() {
       setEditingCollageFrame(null)
       setEditingTextFrame(editingCollageFrame)
     }}/>}
-    {editingCollageFrame !== null && !collageEditorV2 && media.find(x=>x.id===editingCollageFrame) && <CollageEditor getPreviousItem={() => { const idx = media.findIndex(x => x.id === editingCollageFrame); return idx > 0 ? { ...media[idx - 1] } as unknown as Record<string, unknown> : null }} onSplit={at => splitItem(editingCollageFrame, at)} onSwitchEditor={() => setCollageEditorV2(true)} item={media.find(x=>x.id===editingCollageFrame)!} isNew={editingCollageFrame===pendingCollageFrame} stacked={storyPreviewId !== null} livePatch={change=>patchCollageItem(editingCollageFrame,change)} onSave={()=>closeCollageEditor(true)} onClose={()=>closeCollageEditor(false)} onPickPhotos={()=>setCollagePickerFor(editingCollageFrame)} onPickBackground={()=>setBgPickerFor(editingCollageFrame)} timeline={timelinePicturesForBrowser} onReplacePhoto={index => setReplacePickerFor({ id: editingCollageFrame, index })} onEditPhoto={index => setCollageLook({ id: editingCollageFrame, index, tab: 'filters' })} onEditBackground={() => setCollageLook({ id: editingCollageFrame, index: 'bg', tab: 'filters' })} onOpenCaption={() => {
+    {editingCollageFrame !== null && !collageEditorV2 && media.find(x=>x.id===editingCollageFrame) && <CollageEditor getPreviousItem={() => { const idx = media.findIndex(x => x.id === editingCollageFrame); return idx > 0 ? { ...media[idx - 1] } as unknown as Record<string, unknown> : null }} onSplit={at => splitItem(editingCollageFrame, at)} onSwitchEditor={() => setCollageEditorV2(true)} onApplyMarkers={patch => applyMarkersAbove(editingCollageFrame, patch)} item={media.find(x=>x.id===editingCollageFrame)!} isNew={editingCollageFrame===pendingCollageFrame} stacked={storyPreviewId !== null} livePatch={change=>patchCollageItem(editingCollageFrame,change)} onSave={()=>closeCollageEditor(true)} onClose={()=>closeCollageEditor(false)} onPickPhotos={()=>setCollagePickerFor(editingCollageFrame)} onPickBackground={()=>setBgPickerFor(editingCollageFrame)} timeline={timelinePicturesForBrowser} onReplacePhoto={index => setReplacePickerFor({ id: editingCollageFrame, index })} onEditPhoto={index => setCollageLook({ id: editingCollageFrame, index, tab: 'filters' })} onEditBackground={() => setCollageLook({ id: editingCollageFrame, index: 'bg', tab: 'filters' })} onOpenCaption={() => {
       // Switching to the caption editor is not a cancel: a brand-new collage
       // must survive the handover (closeCollageEditor(false) deletes pending
       // ones), so clear the pending flag instead of routing through cancel.
@@ -4958,7 +4976,7 @@ function CollageGroupHead({ id, open, onToggle, note, children }: { id: string; 
   </div>
 }
 
-function CollageEditor({ item, isNew = false, stacked = false, livePatch, onSave, onClose, onPickPhotos, onPickBackground, getPreviousItem, onSplit, onOpenCaption, onReplacePhoto, onEditPhoto, onEditBackground, audioTracks = [], holdStart = 0, audioLoop = true, timeline = [], onSwitchEditor }: {
+function CollageEditor({ item, isNew = false, stacked = false, livePatch, onSave, onClose, onPickPhotos, onPickBackground, getPreviousItem, onSplit, onOpenCaption, onReplacePhoto, onEditPhoto, onEditBackground, audioTracks = [], holdStart = 0, audioLoop = true, timeline = [], onSwitchEditor, onApplyMarkers }: {
   item: MediaItem
   isNew?: boolean
   stacked?: boolean
@@ -4978,6 +4996,8 @@ function CollageEditor({ item, isNew = false, stacked = false, livePatch, onSave
   audioLoop?: boolean
   /** Offer the other collage interface. Absent = no way across. */
   onSwitchEditor?: () => void
+  /** B8: copy this slide's markers onto every collage slide above it. */
+  onApplyMarkers?: (patch: { beats: number[], beatsOff?: number[] }) => void
   /** The slide before this one on the storyline, for the Match card's "same transition as
    *  previous". A getter, so the popup reads the list at the moment of the click, not as it was
    *  when the popup opened. */
@@ -5388,6 +5408,24 @@ function CollageEditor({ item, isNew = false, stacked = false, livePatch, onSave
   const lastLanded = photos.length
     ? Math.max(...photos.map((_, i) => photoStart(spec, i, 0) + entranceLength(spec, i)))
     : 0
+  // Where the schedule *would* put the end of the slide, and where the row edges actually put it.
+  // `baseDuration` takes the larger of the two, which is the whole hold-as-floor rule: the hold is
+  // the least time the photos get on screen after the last arrival, and a stop somebody wrote into a
+  // row is the stop — the pile is then held open to it rather than stretched past it. The copy below
+  // has to say which of the two is in charge, because the number the person sees changes otherwise
+  // for a reason they cannot see. Mirrors `base_duration()` in `backend/app/collage.py`.
+  const scheduleEnd = Math.round((lastLanded + (spec.hold ?? 2)) * 100) / 100
+  const pinnedEnd = photos.length ? Math.round(baseDuration(spec) * 100) / 100 : 0
+  const heldOpen = pinnedEnd > scheduleEnd + 0.005
+  const cutInside = photos.some((ph, i) => (ph.until ?? Infinity) < scheduleEnd - 0.005 && !photoHidden(spec, i))
+  const holdHint = heldOpen
+    ? `The photos stay on screen for this long after the last one lands — at least. A time written into a row outranks it: the slide is held open to ${pinnedEnd.toFixed(2)}s by a window you set, and the photos that follow the schedule stay with it instead of leaving early.`
+    : `How long the photos stay on screen after the last one lands. A stop written into a row wins over this: it is an edge, not a floor.`
+  const holdNote = heldOpen
+    ? ` A window you wrote runs past the hold, so the slide ends at ${pinnedEnd.toFixed(2)}s instead of ${scheduleEnd.toFixed(2)}s, and the rest of the photos stay on screen with it — the hold is the floor under the schedule, never an addition to an edge you set.`
+    : cutInside
+      ? ` A window you wrote closes inside the hold, so that photo is cut there while the rest stay to ${total.toFixed(2)}s: an authored edge is an edge, and the hold does not stretch it back open.`
+      : ''
   const anyEntrance = photos.some((_, i) => photoAnim(spec, i) !== 'none')
   // The duration slider stops at the slide's own length: a motion that plays
   // longer than the photo is on screen is not something anybody can see. A
@@ -5401,6 +5439,30 @@ function CollageEditor({ item, isNew = false, stacked = false, livePatch, onSave
   // BOTH engines then use, so the preview shows exactly what the MP4 does.
   const [beatStatus, setBeatStatus] = useState<'idle' | 'analysing' | 'done' | 'nomusic' | 'error'>('idle')
   const lastBeatsRef = useRef('')
+  // B8. `nonce` exists so "Detect from the music" can force a re-analysis of a list the editor has
+  // stopped writing on its own; `peaks` is the strip's waveform, fetched for the same kept range the
+  // beats were mapped out of, and left empty (no lane, same ruler) when the loop makes the mapping
+  // ambiguous rather than drawing something that might be the wrong two seconds of audio.
+  const [beatNonce, setBeatNonce] = useState(0)
+  const [beatPeaks, setBeatPeaks] = useState<number[] | undefined>(undefined)
+  useEffect(() => {
+    if (spec.beatSync !== true || audioTracks.length !== 1 || audioLoop) { setBeatPeaks(undefined); return }
+    let cancelled = false
+    const track = audioTracks[0]
+    const range = trackKeptRange(track)
+    const start = range.start + Math.max(0, holdStart)
+    const length = Math.max(0.2, Math.min(range.end - start, 600))
+    void fetch(`/api/media/waveform?root=music&path=${encodeURIComponent(mediaItemPath(track))}&buckets=320&start=${start.toFixed(2)}&length=${length.toFixed(2)}`)
+      .then(r => (r.ok ? r.json() : null))
+      .then(data => {
+        if (cancelled) return
+        const peaks = Array.isArray(data?.peaks) ? data.peaks.filter((v: unknown): v is number => typeof v === 'number') : []
+        setBeatPeaks(peaks.length ? peaks : undefined)
+      })
+      .catch(() => { if (!cancelled) setBeatPeaks(undefined) })
+    return () => { cancelled = true }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [spec.beatSync, audioTracks, holdStart, audioLoop])
   useEffect(() => {
     if (spec.beatSync !== true) { setBeatStatus('idle'); return }
     let cancelled = false
@@ -5436,7 +5498,11 @@ function CollageEditor({ item, isNew = false, stacked = false, livePatch, onSave
         const key = JSON.stringify(clean)
         if (key !== lastBeatsRef.current && key !== JSON.stringify(spec.beats ?? [])) {
           lastBeatsRef.current = key
-          setSpec({ beats: clean })
+          // The studio's answer, once given, is not the detector's to overwrite. Without this guard
+          // the next change to the soundtrack — or a re-open of the popup — would write back over
+          // markers a person placed by hand, which is the one way this feature loses work silently.
+          if (spec.beatsAuthored === true) setBeatStatus('done')
+          else setSpec({ beats: clean })
         }
       } catch {
         if (!cancelled) setBeatStatus('error')
@@ -5447,7 +5513,7 @@ function CollageEditor({ item, isNew = false, stacked = false, livePatch, onSave
     // spec/setSpec identities change per render; the beat list itself is
     // deliberately NOT a dependency — writing it must not re-run the fetch
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [spec.beatSync, audioTracks, holdStart])
+  }, [spec.beatSync, audioTracks, holdStart, beatNonce])
   const beatsReady = spec.beatSync === true && (spec.beats?.length ?? 0) > 0
   const beatHint = spec.beatSync !== true
     ? 'Turn on to roll every photo landing forward to the next beat of the soundtrack — photos can share a beat, the “pile lands on the drop” reveal.'
@@ -5936,7 +6002,7 @@ function CollageEditor({ item, isNew = false, stacked = false, livePatch, onSave
               <input className="collage-all-size-slider" type="range" min={50} max={300} step={1} value={averageSize} aria-label="Scale all photo sizes together" onChange={e => setAllSizes(Number(e.target.value) / 100)} />
               <b className="collage-all-size-value">{averageSize}%</b>
             </>}
-            <span title="How long the finished collage stays on screen after the last photo has landed">Hold after last</span>
+            <span title={holdHint}>Hold after last</span>
             <NumberStepper value={spec.hold ?? 2} min={0} max={60} step={0.5} ariaLabel="Hold after the last photo" onChange={v => setSpec({ hold: Math.max(0, v) })} />
             <span>sec</span>
             <span className="collage-timing-actions">
@@ -5959,13 +6025,19 @@ function CollageEditor({ item, isNew = false, stacked = false, livePatch, onSave
           {spec.randomSize && photos.length > 0 && <small>Random sizes are repeatable from the seed; use Shuffle to reroll. A row slider overrides random sizing for that photo only.</small>}
           <small>{!anyEntrance
             ? `All ${photos.length} photos appear immediately and the slide holds for ${spec.hold ?? 2}s. The size sliders work in every animation mode.`
-            : `The slide lasts exactly as long as the photos need: waits and entrances finish at ${lastLanded.toFixed(2)}s, plus the hold${exitTotal(spec) > 0 ? `, then the exit takes ${exitTotal(spec).toFixed(2)}s` : ''} — ${total}s in total. The storyline duration follows automatically. Bigger photos overlap their neighbours; smaller ones tuck in.`}</small></div>
+            : `The slide lasts exactly as long as the photos need: waits and entrances finish at ${lastLanded.toFixed(2)}s, plus the hold${exitTotal(spec) > 0 ? `, then the exit takes ${exitTotal(spec).toFixed(2)}s` : ''} — ${total}s in total.${holdNote} The storyline duration follows automatically. Bigger photos overlap their neighbours; smaller ones tuck in.`}</small></div>
         <div className={`collage-choices-group${closedSections['beat-sync'] ? ' closed' : ''}`}><CollageGroupHead id="beat-sync" open={!closedSections['beat-sync']} onToggle={toggleSection}>Beat sync</CollageGroupHead>
           <label className={`collage-check${anyEntrance ? '' : ' disabled'}`}>
             <input type="checkbox" checked={spec.beatSync === true} disabled={!anyEntrance} onChange={e => setSpec({ beatSync: e.target.checked })} />
             <span>Snap photo landings to the music — each photo waits for the next beat</span>
           </label>
-          <small>{beatHint}</small></div>
+          <small>{beatHint}</small>
+          {spec.beatSync === true && <BeatStudioPanel spec={spec} span={Math.max(0.5, total)} peaks={beatPeaks}
+            authored={spec.beatsAuthored === true} status={beatStatus === 'analysing' ? 'Reading the soundtrack…' : beatStatus === 'nomusic' ? 'No soundtrack to read.' : undefined}
+            onWrite={patch => setSpec(patch)}
+            onDetect={() => { lastBeatsRef.current = ''; setSpec({ beatsAuthored: false }); setBeatNonce(n => n + 1) }}
+            onApplyAbove={() => onApplyMarkers?.({ beats: spec.beats ?? [], ...(spec.beatsOff?.length ? { beatsOff: spec.beatsOff } : {}) })}/>}
+        </div>
         <div className={`collage-choices-group${closedSections['photo-shape'] ? ' closed' : ''}`}><CollageGroupHead id="photo-shape" open={!closedSections['photo-shape']} onToggle={toggleSection}>Photo shape</CollageGroupHead>
           <div className="collage-choices">{COLLAGE_SHAPES.map(s => <button key={s.id} type="button" className={spec.shape === s.id ? 'active' : ''} title={s.hint} onClick={() => setSpec({ shape: s.id })}>{s.label}</button>)}</div>
           <small>{COLLAGE_SHAPES.find(s => s.id === spec.shape)?.hint} — this is the default for every photo; give a single photo a different shape in the timing row above.</small></div>

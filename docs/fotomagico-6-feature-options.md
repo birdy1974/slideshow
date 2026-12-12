@@ -224,10 +224,15 @@ rules; and "the same rules apply to newly inserted media"). Mostly UI.
 **B7 — Three audio lanes and a user-set duck depth.** The envelope math exists; what is
 missing is a Music / Ambience / Narration lane model and a percentage.
 
-**B8 — Marker studio.** Waveform, automatic BPM + offset with a preview, tap-to-add on
-beat (M), inactive markers, ⌥-drag offset, ⌘-drag equidistant, every 2/4 bars, then
-"apply to the slides above" — which in our terms means writing `arrive: 'beat'` and
-re-solving the cascade. `detect_beats` already gives the raw data.
+**B8 ✅ — Marker studio.** Shipped on this branch: `src/BeatStudioPanel.tsx` over the rules in
+`src/beatStudio.ts` (twin: `backend/app/beats.py`, fence: `backend/tests/test_beat_studio.py`). Waveform
+from `/api/media/waveform`, tap-to-add, `M` tap-tempo with a stale-run reset, active/inactive markers
+(`beatsOff`, which the engines never read), ⌥-drag offset of the whole set, a fill every 1/2/4 beats
+from an offset, and "Apply to the slides above" as a bulk write of the same fields. What was *not*
+built, deliberately: the plan's "writing `arrive: 'beat'` and re-solving the cascade" — collage
+`beatSync` already snaps arrivals to `spec.beats`, so the studio edits timing the cascade consumes and
+re-solving nothing. `⌘-drag equidistant` is the fill control with an offset instead (the same result,
+without a second gesture to learn).
 
 **B9 — Snippets: multi-slide templates.** A template expands into N slides inserted
 after the selection. Data model first (`snippet: slides[]` in a registry), UI second.
