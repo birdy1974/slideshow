@@ -4821,7 +4821,9 @@ async function fetchTrackBeats(track: { path: string; name: string }): Promise<n
   return beats
 }
 
-const COLLAGE_LAYOUTS: { id: CollageSpec['layout']; label: string; hint: string }[] = [
+// Exported for `CollageEditorV2`, which renders the same arrangement picker with the same example
+// pictures rather than a second, text-only invention of it.
+export const COLLAGE_LAYOUTS: { id: CollageSpec['layout']; label: string; hint: string }[] = [
   { id: 'stack', label: 'Stack', hint: 'A loose pile of polaroids — one photo on top, the rest scattered around it' },
   { id: 'grid', label: 'Grid', hint: 'Even rows and columns, every photo slightly tilted by the seed' },
   { id: 'scatter', label: 'Scatter', hint: 'Grid cells with seeded jitter — photos drift and tilt inside their slot' },
@@ -4841,7 +4843,7 @@ const COLLAGE_LAYOUTS: { id: CollageSpec['layout']; label: string; hint: string 
 // Generated layouts re-flow for any photo count; the two template families
 // are fixed pages (layout 'template' + a template id) — straight magazine
 // tiles, or tilted overlapping polaroid-wall piles.
-const ARRANGEMENT_FAMILIES: { id: 'generated' | 'magazine' | 'polaroid'; label: string; note: string }[] = [
+export const ARRANGEMENT_FAMILIES: { id: 'generated' | 'magazine' | 'polaroid'; label: string; note: string }[] = [
   { id: 'generated', label: 'Generated', note: 're-flow for any number of photos' },
   { id: 'magazine', label: 'Magazine mosaics', note: 'fixed pages of straight tiles, 2–6 slots' },
   { id: 'polaroid', label: 'Polaroid wall', note: 'fixed pages of tilted, overlapping mats, 5–6 slots' },
@@ -4968,7 +4970,7 @@ const COLLAGE_EDITOR_SECTIONS = [
 ] as const
 
 /** Header row of a collapsible settings section: the whole row toggles it. */
-function CollageGroupHead({ id, open, onToggle, note, children }: { id: string; open: boolean; onToggle: (id: string) => void; note?: ReactNode; children: ReactNode }) {
+export function CollageGroupHead({ id, open, onToggle, note, children }: { id: string; open: boolean; onToggle: (id: string) => void; note?: ReactNode; children: ReactNode }) {
   return <div className="collage-group-head" role="button" tabIndex={0} aria-expanded={open} title={open ? 'Click to collapse this section' : 'Click to expand this section'}
     onClick={() => onToggle(id)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onToggle(id) } }}>
     <span className="field-label">{children}{note && <i className="group-note">{note}</i>}</span>
