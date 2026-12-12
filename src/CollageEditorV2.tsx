@@ -17,6 +17,7 @@ import { ChevronDown, Dice1, Dices, Eye, EyeOff, Frame, ImageIcon, Lock, Pencil,
 import { CollageSlideStage } from './App'
 import { FontPicker } from './FontPicker'
 import { CollageTimingBars } from './CollageTimingBars'
+import { PopupBackdrop } from './layers'
 import { CollageMatchPanel } from './CollageMatchPanel'
 import type { BarLane } from './CollageTimingBars'
 import { LANE_FPS, beginWrite, nextSelection, recordWrite } from './CollageLaneMath'
@@ -199,18 +200,29 @@ export function CollageEditorV2({
 
   const defFrame = photoFrame(spec, null)
 
+  // The backdrop is `PopupBackdrop`, not a wrapper this file invented. `src/layers.tsx` is the one
+  // place that knows what a popup sits on: it applies `.modal-backdrop` (`position:fixed;inset:0`,
+  // the blurred scrim, `display:grid;place-items:center`), asks `useLayer()` for the z-index that
+  // keeps this dialog above the popups already open and below the ones it opens itself, and binds
+  // Escape to the dismiss handler. `onMouseDown` on the panel below stops a click inside from
+  // reaching the scrim, so the dismiss stays the "click the dark area outside" gesture it is
+  // documented as. (This used to be `<div className="modal-overlay">`, a class with no rule anywhere
+  // in the stylesheet: the popup was an unpositioned block at the end of the document, so the story
+  // screen stayed visible behind it, the always-playing preview painted over it, and the header with
+  // its way out scrolled away. Fenced by tests/test_collage_editor_v2.py.)
   return (
-    <div className={`modal-overlay${stacked ? ' stacked' : ''}`} onMouseDown={event => { if (event.target === event.currentTarget) onClose() }}>
-      <div className="frame-editor collage-editor collage-v2" role="dialog" aria-modal="true" aria-label="Photo collage">
+    <PopupBackdrop className={`dark-backdrop${stacked ? ' stacked' : ''}`} onDismiss={onClose} ariaLabel="Photo collage">
+      <div className="frame-editor collage-editor collage-v2" role="dialog" aria-modal="true" aria-label="Photo collage"
+           onMouseDown={event => event.stopPropagation()}>
         <header className="modal-head">
           <div>
             <h2>{isNew ? 'New photo collage' : 'Photo collage'}</h2>
             <small>{photos.length} photo{photos.length === 1 ? '' : 's'} · {total.toFixed(2)}s · {rate} fps · {selected.length > 1 ? `${selected.length} selected` : lead !== null ? `photo ${lead + 1}` : 'nothing selected'}</small>
           </div>
-          <div className="modal-head-actions">
+          <div className="frame-head-actions">
             {onSwitchEditor && <button type="button" className="btn ghost small" title="Close this one and open the collage editor the app has always had" onClick={onSwitchEditor}>Original editor</button>}
             <button type="button" className="btn ghost small" onClick={onClose}>Cancel</button>
-            <button type="button" className="btn primary small" onClick={onSave}>{isNew ? 'Add slide' : 'Apply'}</button>
+            <button type="button" className="btn dark small" onClick={onSave}>{isNew ? 'Add slide' : 'Apply'}</button>
           </div>
         </header>
 
@@ -630,6 +642,6 @@ export function CollageEditorV2({
           <button className="btn dark" disabled={!photos.length} onClick={onSave}>Done</button>
         </div>
       </div>
-    </div>
+    </PopupBackdrop>
   )
 }
