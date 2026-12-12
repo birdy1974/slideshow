@@ -2545,6 +2545,42 @@ export function captionLayout (cap: CollageCaption, matW: number, matH: number, 
   return { size, pad, y, align: cap.align ?? CAPTION_DEFAULTS.align, left: pad, bottomOffset: matH - y }
 }
 
+/**
+ * Where a caption's box sits on its mat, in CSS. Both `CollageSlideStage` (the popup preview) and
+ * the V2 editor's live preview read this one function, and they must: the whole point of the preview
+ * is that the line you styled is the line that renders, so a second copy of the placement maths in
+ * the editor would be free to drift from the stage. The three alignments are the three drawtext
+ * `x=` expressions — centred text in a full-width box, or the box pushed to one side by the same
+ * pad — and a band shrinks the box to its text so the background hugs the line, which is what
+ * drawtext's `box=1:boxborderw=` paints.
+ */
+export interface CollageCaptionBox {
+  top: number; fontSize: number; lineHeight: number; color: string; maxWidth: number;
+  left: number | 'auto'; right: number | 'auto'; textAlign: 'left' | 'right' | 'center';
+  display: 'inline-block' | 'block'; width?: string; marginInline?: string; textShadow?: string;
+}
+
+export function captionBox (cap: CollageCaption, lay: { size: number, pad: number, y: number, align: string }, matW: number): CollageCaptionBox {
+  const align: 'left' | 'right' | 'center' = lay.align === 'left' ? 'left' : lay.align === 'right' ? 'right' : 'center'
+  const band = cap.style === 'band'
+  const outline = cap.style === 'outline'
+  const halo = Math.max(1, lay.size / 12)
+  const box: CollageCaptionBox = {
+    top: lay.y, fontSize: lay.size, lineHeight: 1, color: cap.color ?? CAPTION_DEFAULTS.color, maxWidth: matW - 2 * lay.pad,
+    textAlign: align, display: band ? 'inline-block' : 'block',
+    left: align === 'left' ? lay.pad : align === 'center' ? 0 : 'auto',
+    right: align === 'right' ? lay.pad : align === 'center' ? 0 : 'auto',
+    ...(band && align === 'center' ? { width: 'fit-content', marginInline: 'auto' } : {}),
+    ...(outline ? { textShadow: `0 0 ${Math.max(1, lay.size / 8)}px #fff, ${halo}px 0 0 #fff, -${halo}px 0 0 #fff, 0 -${halo}px 0 0 #fff, ${halo}px ${halo}px 0 #fff` } : {}),
+  }
+  return box
+}
+
+/** The caption's two look classes, from the same `style` field `captionBox` reads. */
+export function captionClasses (cap: CollageCaption) {
+  return `collage-caption${cap.style === 'band' ? ' band' : ''}${cap.style === 'outline' ? ' outline' : ''}`
+}
+
 /** Photo i's authored "departure begins" instant — mirrors `photo_leave()`. */
 export function photoLeave (spec: CollageSpec, i: number): number | undefined {
   const value = spec.photos?.[i]?.leave

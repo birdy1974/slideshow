@@ -21,11 +21,12 @@ import { BeatStudioPanel } from './BeatStudioPanel'
 import {
   ARRANGEMENT_FAMILIES, ANIM_FAMILY_LABEL, COLLAGE_CAMERAS, COLLAGE_FRAMES, COLLAGE_LAYOUTS,
   COLLAGE_LOOK_ANIMS_UI, COLLAGE_MOTION_GROUPS, COLLAGE_MOTIONS_UI, COLLAGE_SHAPES, COLLAGE_STICKERS,
-  CollageSlideStage, CollageGroupHead, NumberStepper, animHint, exitLabel, useCollageBeats,
+  CollageSlideStage, CollageGroupHead, ColorSwatchPicker, NumberStepper, animHint, exitLabel, useCollageBeats,
   type AudioTrack,
 } from './App'
 import { CollageArrangementThumb } from './CollageArrangementThumb'
 import { FontPicker } from './FontPicker'
+import { fontStack } from './fonts'
 import { CollageTimingBars } from './CollageTimingBars'
 import { PopupBackdrop } from './layers'
 import { CollageMatchPanel } from './CollageMatchPanel'
@@ -36,7 +37,7 @@ import type { CollageAnimation, CollageBgFit, CollageCaption, CollageCaptionFull
 import type { MotionClock } from './textMotionScene'
 import {
   ANIM_FAMILIES, COLLAGE_BG_FITS, COLLAGE_EXIT_ROWS, COLLAGE_FRAME_SHAPES,
-  CAPTION_DEFAULTS, captionFontFamily, COLLAGE_LAYOUTS_ALL, MAX_COLLAGE_PHOTOS, animHasDirection, animLabelOf, animSpeed, arrangementSlots,
+  CAPTION_DEFAULTS, CAPTION_SIZE_MAX, CAPTION_SIZE_MIN, captionBox, captionClasses, captionFontFamily, captionLayout, COLLAGE_LAYOUTS_ALL, MAX_COLLAGE_PHOTOS, animHasDirection, animLabelOf, animSpeed, arrangementSlots,
   collageTemplate, COLLAGE_TARGET_MOTIONS, COLLAGE_TEMPLATES, exitTotal, freeFromDisplayed,
   MOTION_AMOUNT_MAX, MOTION_AMOUNT_MIN, MOTION_DURATION_MAX, MOVE_RANGE, TURN_RANGE, photoLookAnim, photoMotion, photoSize, photoTurnTo, scaleAllPhotoSizes,
   baseDuration, collageDuration, collageShuffle, defaultDelay, entranceLength, exitChoice,
@@ -86,6 +87,34 @@ export interface CollageEditorV2Props {
   audioLoop?: boolean
   /** B8: copy this slide's markers onto every collage slide above it — the studio's own button. */
   onApplyMarkers?: (patch: { beats: number[], beatsOff?: number[] }) => void
+}
+
+/**
+ * A section of the settings column: the app's own collapsible group (`collage-choices-group` carries
+ * the closed state, `CollageGroupHead` renders the head), driven by the popup's open/closed map.
+ *
+ * It is a module-level component and it takes `open`/`onToggle` as props, and that is not a style
+ * preference: declared *inside* `CollageEditorV2`, this was a fresh component identity on every
+ * render, so React unmounted the whole subtree and rebuilt it. Every keystroke in the caption field
+ * cost a write, a render, and a remount — the input lost focus after each character, which is the
+ * "I have to type it one letter at a time" report. Hoisting it makes the panel's inputs ordinary
+ * inputs again.
+ */
+function Section({ id, title, hint, open, onToggle, children }: {
+  id: string, title: string, hint?: string, open: Record<string, boolean>, onToggle: (id: string) => void, children: React.ReactNode
+}) {
+  return <div className={`collage-choices-group${open[id] ? '' : ' closed'}`}>
+    <CollageGroupHead id={id} open={!!open[id]} onToggle={onToggle} note={hint}>{title}</CollageGroupHead>
+    {open[id] && children}
+  </div>
+}
+
+/** What each caption look actually does, in the words the render honours: `outline` is the
+ *  white halo drawtext fakes with four offset copies, `band` is `box=1:boxborderw=`. */
+const CAPTION_STYLE_NOTE: Record<'plain' | 'outline' | 'band', string> = {
+  plain: 'the colour you picked, straight on the photo',
+  outline: 'a white halo behind every letter, for busy pictures',
+  band: 'a dark band behind the line, for text over light photos',
 }
 
 const NO_TIMELINE: TimelinePicture[] = []
@@ -159,6 +188,25 @@ export function CollageEditorV2({
   /** The caption, edited a piece at a time. The object is merged with what is already there,
    *  and an empty line clears it — both engines read an empty text as "no caption", so the
    *  mat does not keep an empty band after the person has deleted the words. */
+  /** The line itself, typed exactly as it was typed.
+   *
+   *  `setCaption` merges through `photoCaption`, because the style half has to be read before it can
+   *  be written — but `photoCaption` runs the text through the render's whitespace rule (collapse
+   *  runs, trim the ends), and a controlled input whose value is normalised on every keystroke eats
+   *  the space you just typed: React writes the shortened string back into the DOM and the caret
+   *  jumps. So the text half goes in raw and only an empty line clears the caption. The backend
+   *  applies the same collapse when the project is saved, so nothing the render would not print is
+   *  kept in the spec.
+   */
+  const setCaptionText = (index: number, text: string) => {
+    const own = photoCaption(specNow(), index)
+    setField(index, 'caption', text.trim() ? { ...(own ?? ({} as CollageCaptionFull)), text } : undefined)
+  }
+  /** What the field shows: this photo's own text, untouched by the collapse rule. */
+  const captionText = (index: number) => {
+    const raw = photos[index]?.caption
+    return typeof raw === 'string' ? raw : raw?.text ?? ''
+  }
   const setCaption = (index: number, change: Partial<CollageCaption>) => {
     const cap = { ...(photoCaption(specNow(), index) ?? ({} as CollageCaptionFull)), ...change }
     setField(index, 'caption', cap.text && cap.text.trim() ? cap : undefined)
@@ -260,12 +308,6 @@ export function CollageEditorV2({
    *  look are shared with every other group in the application. (This used to be a bespoke
    *  `<button className="cv2-head">` with its own open/closed classes, which is why these headings read
    *  as a different product.) */
-  const Section = ({ id, title, hint, children }: { id: string, title: string, hint?: string, children: React.ReactNode }) => (
-    <div className={`collage-choices-group${open[id] ? '' : ' closed'}`}>
-      <CollageGroupHead id={id} open={!!open[id]} onToggle={toggleSection} note={hint}>{title}</CollageGroupHead>
-      {open[id] && children}
-    </div>
-  )
 
   const defFrame = photoFrame(spec, null)
   /* Everything below is a control the shipped popup has always had and this one did not: the
@@ -386,7 +428,7 @@ export function CollageEditorV2({
           <aside>
             {!focus && <p className="cv2-empty">Pick a photo above — its size, tilt, entrances, frame and extras come here, and every timing handle below acts on the photos you have selected.</p>}
             {focus && lead !== null && <>
-              <Section id="photo" title={`Photo ${lead + 1}`} hint="size · tilt · entrances · frame">
+              <Section open={open} onToggle={toggleSection} id="photo" title={`Photo ${lead + 1}`} hint="size · tilt · entrances · frame">
                 <div className="cv2-grid">
                   <label title="How big this photo's mat is, against the arrangement's own"><span>Size</span>
                     <input type="range" min={0.5} max={3} step={0.05} value={focus.size ?? 1}
@@ -605,30 +647,68 @@ export function CollageEditorV2({
                 </div>
 
                 {/* the caption line that rides this photo */}
+                {/* The whole caption surface, in the panel: the line, a card that shows it on the
+                    photo as it will render, and every field the model has. All of them write the
+                    same `CollageSpec` the old popup writes, so nothing here is decorative — closing
+                    the window, saving the project and rendering the MP4 see the same object. */}
                 <div className="cv2-caption">
                   <label className="cv2-cap-text"><span>Caption</span>
-                    <input type="text" maxLength={120} placeholder="one line under this photo — it arrives, tilts, dims and leaves with it"
-                           value={photoCaption(spec, lead)?.text ?? ''}
-                           onChange={event => setCaption(lead, { text: event.target.value })}/></label>
+                    <textarea rows={2} maxLength={140} placeholder="one line on this photo — it arrives, tilts, dims and leaves with it"
+                           value={captionText(lead)}
+                           onChange={event => setCaptionText(lead, event.target.value)}/></label>
                   {photoCaption(spec, lead) && (() => {
                     const cap = photoCaption(spec, lead)!
+                    // A card the shape of a real mat — border, picture, and the band underneath
+                    // where the line lives. The placement comes from `captionLayout` + `captionBox`,
+                    // the same two calls `CollageSlideStage` makes, so this card cannot drift from
+                    // what the stage shows or from what the MP4 prints.
+                    const mat = { w: 300, h: 236, border: 12, band: 72 }
+                    const lay = captionLayout(cap, mat.w, mat.h, mat.h - mat.border - mat.band, mat.border, mat.band)
+                    const src = photos[lead]?.path ? photoUrl(photos[lead]) : ''
                     return <>
+                      {src && <div className="cv2-cap-live">
+                        <div className="cv2-cap-mat" style={{ width: mat.w, height: mat.h,
+                             clipPath: 'inset(0 round 4px)' }}>
+                          <img src={src} alt="" style={{ top: mat.border, left: mat.border, right: mat.border, bottom: mat.band }}/>
+                          {cap.text.trim() && <span className={captionClasses(cap)}
+                                                    style={{ ...captionBox(cap, lay, mat.w), fontFamily: fontStack(captionFontFamily(cap.font, (item as { fontFamily?: string }).fontFamily)) }}>{cap.text}</span>}
+                        </div>
+                        <span className="cv2-note">how this line sits on the photo — the stage and the MP4 place it with these same numbers</span>
+                      </div>}
                       <div className="cv2-row">
-                        <label title="How big the line is as a share of the mat's width — the same fraction the render hands to drawtext"><span>Size</span>
-                          <input type="range" min={0.02} max={0.16} step={0.005} value={cap.size ?? CAPTION_DEFAULTS.size}
-                                 onChange={event => setCaption(lead, { size: Number(event.target.value) })}/>
-                          <b>{Math.round((cap.size ?? CAPTION_DEFAULTS.size) * 1000) / 10}%</b></label>
-                        <label title="Text colour"><small>colour</small>
-                          <input type="color" value={cap.color ?? CAPTION_DEFAULTS.color}
-                                 onChange={event => setCaption(lead, { color: event.target.value })}/></label>
                         <span className="cv2-lab">Style</span>
                         <div className="collage-choices">{(['plain', 'outline', 'band'] as const).map(style => (
                           <button type="button" key={style} className={(cap.style ?? 'plain') === style ? 'active' : ''}
+                                  title={CAPTION_STYLE_NOTE[style]}
                                   onClick={() => setCaption(lead, { style })}>{style}</button>))}</div>
                         <span className="cv2-lab">Align</span>
                         <div className="collage-choices">{(['left', 'center', 'right'] as const).map(align => (
                           <button type="button" key={align} className={(cap.align ?? 'center') === align ? 'active' : ''}
+                                  title={`Put the line on the ${align}`}
                                   onClick={() => setCaption(lead, { align })}>{align}</button>))}</div>
+                        <span className="cv2-lab">Weight</span>
+                        {/* Not a checkbox, on purpose: drawtext opens the one TTF a family ships and
+                            these families have no bold face, so a control here would lie. */}
+                        <b className="cv2-fixed">the font decides</b>
+                      </div>
+                      <div className="cv2-row">
+                        <label title="How big the line is as a share of the mat's width — the same fraction the render hands to drawtext"><span>Size</span>
+                          <input type="range" min={CAPTION_SIZE_MIN} max={CAPTION_SIZE_MAX} step={0.005} value={cap.size ?? CAPTION_DEFAULTS.size}
+                                 onChange={event => setCaption(lead, { size: Number(event.target.value) })}/>
+                          <b>{Math.round((cap.size ?? CAPTION_DEFAULTS.size) * 1000) / 10}%</b>
+                          <button type="button" className="cv2-unset" title="Back to the size the pile uses"
+                                  onClick={() => setCaption(lead, { size: CAPTION_DEFAULTS.size })}><RotateCcw size={12}/>{Math.round(CAPTION_DEFAULTS.size * 1000) / 10}%</button></label>
+                      </div>
+                      <div className="cv2-colour">
+                        <span className="cv2-lab">Colour</span>
+                        {/* The app's own picker: the twelve basic colours, one click for the pastel
+                            set, and the native swatch for anything else — the same control the title
+                            and frame editors use, so a caption colour is chosen the way every other
+                            colour in this application is. */}
+                        <ColorSwatchPicker value={cap.color ?? CAPTION_DEFAULTS.color}
+                                           onChange={color => setCaption(lead, { color })}/>
+                      </div>
+                      <div className="cv2-row">
                         {/* The app's own font picker: 88 bundled families, each drawn in its
                             own face, searchable and grouped. A text box could not show what a
                             handwriting font looks like, and a name typed by hand is a name the
@@ -646,6 +726,9 @@ export function CollageEditorV2({
                                       onClick={() => setCaption(lead, { font: undefined })}><RotateCcw size={12}/> slide's</button>}
                         </div>
                       </div>
+                      <span className="cv2-note">Size, colour, style, alignment and face are the whole
+                        caption model — the render has no bold or italic for these families, so there
+                        is nothing here to tick.</span>
                       <div className="cv2-actions">
                         <button type="button" className="btn ghost small" onClick={() => setField(lead, 'caption', undefined)}>No caption</button>
                         <button type="button" className="btn ghost small" onClick={() => applyToAll('caption')}
@@ -695,7 +778,7 @@ export function CollageEditorV2({
             </>}
 
             {/* ------------------------------------------------ A1–A4 · the whole collage */}
-            <Section id="arrangement" title="Arrangement" hint={`${arrangementSlots(spec).length} slots`}>
+            <Section open={open} onToggle={toggleSection} id="arrangement" title="Arrangement" hint={`${arrangementSlots(spec).length} slots`}>
               {/* The arrangement picker is the app's: one block per family, each a labelled row of
                   thumbnail buttons drawn by `CollageArrangementThumb` from the *live* spec, so what you
                   click shows the arrangement your own photos would take. The previous version listed the
@@ -759,7 +842,7 @@ export function CollageEditorV2({
 
             {/* ============================ the pile-wide entrances and exits, with the app's
                 own browsers (the settings this popup was missing, in the app's own chrome) ==== */}
-            <Section id="motion" title="Collage motion" hint={`${animLabelOf(spec.animation)} in · ${exitLabel(exitChosen)} out`}>
+            <Section open={open} onToggle={toggleSection} id="motion" title="Collage motion" hint={`${animLabelOf(spec.animation)} in · ${exitLabel(exitChosen)} out`}>
               <div className="collage-anim-pick">
                 <AnimPicker value={spec.animation} ariaLabel="Photo entrance" onChange={anim => setSpec({ animation: anim })}/>
                 <button type="button" className="btn ghost small" disabled={!photos.length}
@@ -830,7 +913,7 @@ export function CollageEditorV2({
             </Section>
 
             {/* ==================== the slide's own length, variation and dressing ============ */}
-            <Section id="slide" title="Slide" hint={`${total.toFixed(2)}s · seed ${spec.seed}`}>
+            <Section open={open} onToggle={toggleSection} id="slide" title="Slide" hint={`${total.toFixed(2)}s · seed ${spec.seed}`}>
               <div className="cv2-row">
                 <span className="cv2-lab">Hold after last</span>
                 <NumberStepper value={spec.hold ?? 2} min={0} max={60} step={0.5} ariaLabel="Hold after the last photo"
@@ -863,7 +946,7 @@ export function CollageEditorV2({
             </Section>
 
             {/* ================================== the frame default ========================== */}
-            <Section id="frame" title="Frame" hint={defFrame.shape ?? 'rect'}>
+            <Section open={open} onToggle={toggleSection} id="frame" title="Frame" hint={defFrame.shape ?? 'rect'}>
               <div className="collage-choices">{COLLAGE_FRAMES.map(f => <button key={f.id} type="button" className={defFrame.shape === f.id ? 'active' : ''} title={f.hint} onClick={() => setFrame({ shape: f.id })}>{f.label}</button>)}</div>
               <small>{COLLAGE_FRAMES.find(f => f.id === defFrame.shape)?.hint} — this is the default for every photo; override one in its own panel.</small>
               {defFrame.shape !== 'none' && <div className="cv2-row">
@@ -881,7 +964,7 @@ export function CollageEditorV2({
             </Section>
 
             {/* ==================================== beat sync ================================== */}
-            <Section id="beats" title="Beat sync" hint={beatsReady ? `${spec.beats?.length} beats` : 'off'}>
+            <Section open={open} onToggle={toggleSection} id="beats" title="Beat sync" hint={beatsReady ? `${spec.beats?.length} beats` : 'off'}>
               <button type="button" className={`cv2-tog${spec.beatSync === true ? ' on' : ''}`} disabled={!anyEntrance}
                       aria-pressed={spec.beatSync === true}
                       title="Turn on to roll every photo landing forward to the next beat of the soundtrack — photos can share a beat, the 'pile lands on the drop' reveal."
@@ -896,7 +979,7 @@ export function CollageEditorV2({
                 onApplyAbove={() => onApplyMarkers?.({ beats: spec.beats ?? [], ...(spec.beatsOff?.length ? { beatsOff: spec.beatsOff } : {}) })}/>}
             </Section>
 
-            <Section id="background" title="Background">
+            <Section open={open} onToggle={toggleSection} id="background" title="Background">
               {spec.backgroundImage
                 ? <div className="cv2-bg">
                   <img src={photoUrl({ path: spec.backgroundImage })} alt=""/>
@@ -922,7 +1005,7 @@ export function CollageEditorV2({
               </div>}
             </Section>
 
-            <Section id="captions" title="Captions" hint="style and effects live in the caption editor">
+            <Section open={open} onToggle={toggleSection} id="captions" title="Captions" hint="style and effects live in the caption editor">
               {/* The line itself, not only the way to its editor: the shipped popup lets you type the
                   caption here, and `item.text` is the field both engines draw. */}
               <textarea value={item.text ?? ''} placeholder="Add a caption on top of the photos…" onChange={event => livePatch({ text: event.target.value })}/>
@@ -932,7 +1015,7 @@ export function CollageEditorV2({
               <p className="cv2-note">The slide's own title lives in the caption editor above. The line that rides a single photo — through its window, its tilt and its opacity — is in the photo's own panel, and both engines draw it from the same five numbers.</p>
             </Section>
 
-            <Section id="batch" title="Apply to all · Randomise">
+            <Section open={open} onToggle={toggleSection} id="batch" title="Apply to all · Randomise">
               <div className="cv2-lab">Copy the picked photo to every photo</div>
               <div className="collage-choices">
                 {(['size', 'rot', 'shape', 'anim', 'exit', 'delay', 'opacity'] as (keyof CollagePhoto)[]).map(key => (
