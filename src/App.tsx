@@ -18,7 +18,7 @@ import type { MediaItem } from './mediaItem'
 import { animHasDirection, animLabelOf, animSpeed, ANIM_FAMILIES, COLLAGE_GEOM_CHOICES,
   COLLAGE_LOOK_ENTRANCE_CHOICES, collageAnimRows, collageShuffle, COLLAGE_EXIT_ROWS, animHintOf, exitChoice, entranceLength, COLLAGE_REVEAL_CHOICES, COLLAGE_REVEAL_GEOM, isCollageReveal, revealMaskStyle, MAX_COLLAGE_PHOTOS, MOTION_AMOUNT_MAX, MOTION_AMOUNT_MIN, MOTION_DURATION_MAX, MOTION_DURATION_MIN, MOVE_RANGE, TURN_RANGE, ZOOM_RANGE_MIN, ZOOM_RANGE_MAX, FOCUS_DEFAULT, COLLAGE_LOOK_ANIMS, COLLAGE_TARGET_MOTIONS, COLLAGE_SCALE_MOTIONS, COLLAGE_TEMPLATES, bgBlurCssPx, bgFitStyle, cameraState, collageDuration, collageTemplate, defaultDelay, arrangementSlots, exitSpeed, exitTotal, frameBorderFrac, frameClipPath, freeDragCenter, freeFromDisplayed, matFilterCss, matHeight, normalizeCollage, photoDelay, photoFrame, photoShape, photoSize, photoStart, photoState, photoAnim, photoAspect, photoLookAnim, photoLookState, photoMatHeight, photoMotion, photoMove, photoTilt, photoTurnTo, photoZoomTo, photoFocus, photoEnd, hasFocus, focusShift, pinAnchor, placements, pointerAngle, rotateDragTilt, rotateKnobLift, scaleAllPhotoSizes, selectionAfterMove, selectionAfterRemove, setPhotoRot, setPhotoSize, slideLocalBeats, type CollageAnim, type CollageAnimFamily, type CollageAnimation,
   writePhotoWindow, baseDuration,
-  captionFontFamily, captionLayout, COLLAGE_BG_FITS, lastPhotoGone, photoCaption, photoHidden, photoEdges, type CollageCaption, type CollageBgFit, type CollageExit, type CollageFrameShape, type CollageLookAnim, type CollageMotion, type CollagePhoto, type CollageShape, type CollageSpec, type CollageStickers } from './collageCore'
+  captionFontFamily, captionLayout, captionBox, captionClasses, COLLAGE_BG_FITS, lastPhotoGone, photoCaption, photoHidden, photoEdges, type CollageCaption, type CollageBgFit, type CollageExit, type CollageFrameShape, type CollageLookAnim, type CollageMotion, type CollagePhoto, type CollageShape, type CollageSpec, type CollageStickers } from './collageCore'
 import { MovieEditor, movieIsTrimmed, movieKeptLabel } from './MovieEditor'
 import { CollageEditorV2 } from './CollageEditorV2'
 import { CollageMatchPanel } from './CollageMatchPanel'
@@ -3193,7 +3193,7 @@ function useSwatchesPastel() {
   return pastel
 }
 
-function ColorSwatchPicker({ value, onChange, disabled = false }: { value: string; onChange: (v: string) => void; disabled?: boolean }) {
+export function ColorSwatchPicker({ value, onChange, disabled = false }: { value: string; onChange: (v: string) => void; disabled?: boolean }) {
   const pastel = useSwatchesPastel()
   const colours = pastel ? PASTEL_SWATCHES : VIVID_SWATCHES
   const current = typeof value === 'string' && value ? value : '#ffffff'
@@ -4094,20 +4094,10 @@ function CollagePhotos({ item, clock, onMovePhoto, onRotatePhoto, onMoveTarget, 
               const cap = photoCaption(spec, i)
               if (!cap) return null
               const lay = captionLayout(cap, g.wPx, g.matH, g.photoH, g.border, g.bottom)
-              const band = cap.style === 'band'
-              const outline = cap.style === 'outline'
-              // The three alignments are the three drawtext `x=` expressions: centred text in
-              // a full-width box, or the box itself pushed to one side by the same pad. A band
-              // shrinks the box to its text so the background hugs the line, which is what
-              // drawtext's `box=1:boxborderw=` paints.
-              const box = lay.align === 'left' ? { left: lay.pad, right: 'auto', textAlign: 'left' as const }
-                : lay.align === 'right' ? { left: 'auto', right: lay.pad, textAlign: 'right' as const }
-                  : { left: 0, right: 0, textAlign: 'center' as const, ...(band ? { width: 'fit-content', marginInline: 'auto' } : {}) }
-              return <span className={`collage-caption${band ? ' band' : ''}${outline ? ' outline' : ''}`}
-                           style={{ ...box, top: lay.y, fontSize: lay.size, lineHeight: 1, color: cap.color,
-                                    maxWidth: g.wPx - 2 * lay.pad, display: band ? 'inline-block' : 'block',
-                                    fontFamily: fontStack(captionFontFamily(cap.font, (item as { fontFamily?: string }).fontFamily)),
-                                    textShadow: outline ? `0 0 ${Math.max(1, lay.size / 8)}px #fff, ${Math.max(1, lay.size / 12)}px 0 0 #fff, -${Math.max(1, lay.size / 12)}px 0 0 #fff, 0 -${Math.max(1, lay.size / 12)}px 0 #fff, 0 ${Math.max(1, lay.size / 12)}px 0 #fff` : undefined }}>
+              // One function owns the placement and the look: the V2 editor's live preview reads the
+              // same `captionBox`, so the line you style in the panel is the line on the stage.
+              return <span className={captionClasses(cap)}
+                           style={{ ...captionBox(cap, lay, g.wPx), fontFamily: fontStack(captionFontFamily(cap.font, (item as { fontFamily?: string }).fontFamily)) }}>
                 {cap.text}
               </span>
             })()}
@@ -5562,6 +5552,13 @@ function CollageEditor({ item, isNew = false, stacked = false, livePatch, onSave
   const templateNote = slotDelta > 0
     ? `${slotDelta} extra photo${slotDelta === 1 ? '' : 's'} overlay the slots`
     : slotDelta < 0 ? `${-slotDelta} slot${slotDelta === -1 ? '' : 's'} still empty` : 'every slot filled'
+  // The popup header is 60px tall and, on this editor, it now carries two segmented
+  // toggles (the arrangement switch and the editor switch) plus the close button. The
+  // pre-existing header rule right-aligns each group and stacks a group's children in a
+  // column, which is fine where a group holds a 14px icon and nothing else; with words in
+  // the buttons the column grows past 60px and `overflow:hidden` on `.preview-top` eats the
+  // editor switch — the "button is gone" report. `frame-head-actions` says: these groups sit
+  // beside each other, and the words in them stay.
   // Newest popup on top: the photo pickers, the per-photo look editor and the
   // caption editor opened from here always land above this backdrop.
   const layer = useLayer()

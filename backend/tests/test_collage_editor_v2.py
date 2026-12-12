@@ -53,6 +53,16 @@ def class_tokens(source: str) -> set[str]:
     return found
 
 
+def styled_as_block(css: str, name: str) -> bool:
+    """True when some rule's selector *ends* in `.name` — the class itself is styled, not merely
+    mentioned as somebody's ancestor. `.cv2-cap-mat img{…}` paints a descendant, so a fence that
+    counts that as a rule for the mat lets a renamed selector slip through unnoticed.
+    """
+    # `([^{}]+)\{` hands back the selector without its brace, so the end of the string counts too.
+    head = r"(?:^|[,}\s])\." + re.escape(name) + r"\s*(?:[,{]|$)"
+    return any(re.search(head, sel.strip()) for sel in re.findall(r"([^{}]+)\{", css))
+
+
 def defined_classes(css: str) -> set[str]:
     return set(re.findall(r"\.([A-Za-z][A-Za-z0-9_-]*)", css))
 
@@ -227,6 +237,175 @@ class DeadOwnRuleTest(unittest.TestCase):
             self.assertIn(sel, self.css, f"{sel} is the shared rule this popup depends on")
         for name in ("export const COLLAGE_LAYOUTS", "export const ARRANGEMENT_FAMILIES", "export function CollageGroupHead"):
             self.assertIn(name, self.app, f"{name} must stay exported for the second editor to reuse it")
+
+
+
+class CaptionAndLegendTest(unittest.TestCase):
+    """Three more reports from someone who used the second interface:
+
+    * *"the button to switch from old to new interface is now completely gone"* — the markup was there
+      and the header it lives in was eating it;
+    * *"the colour legend below the bars is missing"* — fourteen rows of green, gold and hatched bars
+      with nothing anywhere saying what those paints mean;
+    * *"typing text one letter at a time, the text should stay and all style and colour options"* —
+      the caption field dropped focus after every character and offered one third of the caption model.
+
+    The focus bug is the instructive one: React identifies an element by the *function* that renders it,
+    and `Section` used to be declared inside `CollageEditorV2`. A new function object each render meant a
+    new component type, so typing a character unmounted and rebuilt the whole panel — input, caret and
+    all. No type-checker, build or render test can see that; the shape of the file is the bug. So these
+    fences are about shape, and they are proven with the same mutation batteries the rest of the file is.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.v2 = code_only(_read("src/CollageEditorV2.tsx"))
+        cls.app = code_only(_read("src/App.tsx"))
+        cls.app_raw = _read("src/App.tsx")
+        cls.core = _read("src/collageCore.ts")
+        cls.css = _read("src/styles.css")
+        cls.bars = code_only(_read("src/CollageTimingBars.tsx"))
+
+    # ------------------------------------------------------------- the way across (still)
+    def test_the_switch_is_not_eaten_by_its_own_header(self) -> None:
+        """`.preview-top>div` right-aligns and *stacks* its children — inherited from headers whose
+        groups hold one 14px icon. The editor switch is a group with words in it, and it shares the row
+        with the arrangement toggle and the close button, so the column grew past the header's fixed
+        60px and `overflow:hidden` clipped it away. A rule that fixes the stacking is only a fix if it
+        wins the tie, so this asserts the cascade order as well as the declaration."""
+        self.assertRegex(self.css, r"\.preview-top>div\{[^}]*flex-direction:column")
+        self.assertRegex(self.css, r"\.preview-top\{height:60px")          # a fixed-height header
+        self.assertRegex(self.css, r"\.frame-editor\{[^}]*overflow:hidden")  # which clips what spills out of it
+        self.assertRegex(self.css, r"\.frame-head-actions\{flex-direction:row")
+        self.assertLess(self.css.index(".preview-top>div{"), self.css.index(".frame-head-actions{flex-direction:row"),
+                        "the row rule has to come after the column rule or the tie is broken the wrong way")
+        # both popup mounts hand the callback down, or the group is not rendered at all
+        for want in ("onSwitchEditor={() => setCollageEditorV2(false)}", "onSwitchEditor={() => setCollageEditorV2(true)}"):
+            self.assertIn(want, self.app_raw, f"one of the two editors lost its way across: {want}")
+
+    def test_the_narrow_rule_drops_icons_not_names(self) -> None:
+        """Below 760px the arrangement toggle may safely shrink to its icons — they are little pictures
+        of layouts. The editor switch may not: "Original" and "Bars" are not guessable from a square and
+        a line, which is how the way back to the old interface stops being found."""
+        self.assertIn(".frame-layout-toggle span{display:none", self.css)
+        self.assertRegex(self.css, r"\.frame-layout-toggle\.editor-switch span\{display:inline")
+        self.assertLess(self.css.index(".frame-layout-toggle span{display:none"),
+                        self.css.index(".frame-layout-toggle.editor-switch span{display:inline"),
+                        "the exemption has to come after the rule it exempts")
+
+    # ------------------------------------------------------------- typing into a caption
+    def test_nothing_is_declared_inside_the_popup_body(self) -> None:
+        body = self.v2[self.v2.index("export function CollageEditorV2("):]
+        local = sorted(set(re.findall(r"\n[ \t]{2,}const ([A-Z][A-Za-z0-9]*) *= *[(<]", body)))
+        self.assertEqual(local, [], f"component(s) declared inside the render body — every keystroke "
+                                    f"remounts their subtree and the input loses focus: {local}")
+        self.assertRegex(self.v2, r"\nfunction Section\(")
+        # the group's open/closed state is passed in, not closed over: that is what lets it be hoisted
+        self.assertEqual(self.v2.count("<Section open={open} onToggle={toggleSection}"), self.v2.count("<Section "))
+        self.assertRegex(self.v2, r"function Section\(\{ id, title, hint, open, onToggle, children \}")
+
+    def test_the_caption_field_keeps_every_character_typed(self) -> None:
+        """`photoCaption()` applies the render's whitespace rule (collapse runs, trim). Read the field's
+        value through it and typing a space is undone by React before it lands — so the text half is
+        written and read raw, and only an empty line means "no caption"."""
+        self.assertIn("value={captionText(lead)}", self.v2)
+        self.assertIn("onChange={event => setCaptionText(lead, event.target.value)}", self.v2)
+        self.assertNotIn("value={photoCaption(spec, lead)?.text ?? ''}", self.v2)
+        self.assertRegex(self.v2, r"const captionText = \(index: number\) => \{\s*const raw = photos\[index\]\?\.caption")
+        self.assertIn("typeof raw === 'string' ? raw : raw?.text ?? ''", self.v2)
+        self.assertIn("setField(index, 'caption', text.trim() ? { ...(own ?? ({} as CollageCaptionFull)), text } : undefined)", self.v2)
+        # a caption is a real object in this model — one line of text with a look of its own
+        self.assertIn("<textarea rows={2}", self.v2)
+
+    def test_every_part_of_the_caption_model_has_a_control(self) -> None:
+        """`CollageCaption` is exactly these six fields. A field with no control is a field only the
+        old popup can set, which is the whole complaint."""
+        writes = {
+            "text": "setCaptionText(lead, event.target.value)",
+            "size": "setCaption(lead, { size: Number(event.target.value) })",
+            "color": "setCaption(lead, { color })",
+            "style": "setCaption(lead, { style })",
+            "align": "setCaption(lead, { align })",
+            "font": "setCaption(lead, { font: family })",
+        }
+        for field, needle in writes.items():
+            self.assertIn(needle, self.v2, f"the caption's {field} cannot be set in the new interface")
+        self.assertIn("setCaption(lead, { font: undefined })", self.v2, "an override must be undoable")
+        self.assertIn("setCaption(lead, { size: CAPTION_DEFAULTS.size })", self.v2)
+        for word in ("plain", "outline", "band"):
+            self.assertIn(word, self.v2)
+        self.assertIn("(['left', 'center', 'right'] as const).map(align", self.v2)
+        self.assertIn("(['plain', 'outline', 'band'] as const).map(style", self.v2)
+        self.assertIn("maxLength={140}", self.v2)
+
+    def test_the_caption_colour_is_the_pickers_colour(self) -> None:
+        """The app has one colour control — twelve basic swatches, a one-click pastel set that every
+        row shares, and the native input for anything else. The caption had a bare `type="color"`, which
+        is why "all colour options" was missing: no palette, no pastel, no memory of the last pick."""
+        self.assertIn("<ColorSwatchPicker value={cap.color ?? CAPTION_DEFAULTS.color}", self.v2)
+        self.assertIn("onChange={color => setCaption(lead, { color })}", self.v2)
+        self.assertIn("export function ColorSwatchPicker", self.app)
+        self.assertRegex(self.v2, r"import \{[^}]*ColorSwatchPicker[^}]*\} from './App'")
+        # and the picker was built for the light popups, so it needs the dark editor's tokens
+        self.assertRegex(self.css, r"\.frame-editor \.swatch-picker \.swatch-foot\{background:#2a2e27")
+        # no native colour input is left inside the caption panel
+        panel = self.v2[self.v2.index('className="cv2-caption"'):]
+        self.assertNotIn('<input type="color"', panel[:panel.index("cv2-extras")])
+
+    def test_the_caption_preview_places_the_line_the_way_the_stage_does(self) -> None:
+        """A preview drawn by hand drifts. The card and the stage both call `captionLayout` +
+        `captionBox`, so what is styled is what is painted — and the MP4 is painted from the same five
+        numbers (`caption_filter()` in backend/app/collage.py)."""
+        self.assertIn("captionLayout(cap, mat.w, mat.h, mat.h - mat.border - mat.band, mat.border, mat.band)", self.v2)
+        self.assertIn("captionBox(cap, lay, mat.w)", self.v2)
+        self.assertIn("captionClasses(cap)", self.v2)
+        self.assertIn("captionBox(cap, lay, g.wPx)", self.app)
+        self.assertIn("captionClasses(cap)", self.app)
+        self.assertIn("export function captionBox", self.core)
+        self.assertIn("export function captionClasses", self.core)
+        # one rule, in one place: neither caller may re-derive the box
+        self.assertNotIn("lay.align === 'left' ? { left: lay.pad, right: 'auto'", self.app)
+        self.assertNotIn("textAlign: 'left' as const", self.app)
+        self.assertEqual(self.core.count("align === 'left' ? lay.pad"), 1)
+        self.assertEqual(self.v2.count("textShadow: outline ?"), 0)
+
+    # ------------------------------------------------------------- the legend under the bars
+    def test_the_bars_come_with_a_key(self) -> None:
+        """Six swatches, and every one of them is the element the row actually draws — `.collage-bar-block`,
+        a `.collage-bar-zone`, `.collage-bar-ghost`, `.collage-bar-handle` — so the key cannot describe a
+        picture the bars have stopped painting. The four boundary lines get their words above the ruler
+        they name, not floating over the photo-name column."""
+        self.assertIn('className="collage-bar-legend"', self.bars)
+        for swatch in ("collage-bar-block", "collage-bar-zone arrive", "collage-bar-zone depart",
+                       "collage-bar-zone rest", "collage-bar-ghost", "collage-bar-handle"):
+            self.assertIn(swatch, self.bars, f"the key lost its {swatch} swatch")
+        self.assertEqual(self.bars.count("collage-bar-legend-item"), 6)
+        for word in ("arriving", "on screen", "leaving", "waiting", "suggested", "outgoing transition"):
+            self.assertIn(word, self.bars, f"the key lost the {word} note")
+        for word in ("appears", "arrived", "leaves", "gone"):
+            self.assertRegex(self.bars, r"%s: '%s'" % ("start|land|leave|gone".split()[["appears", "arrived", "leaves", "gone"].index(word)], word)
+                             if False else "'%s'" % word)
+        self.assertRegex(self.bars, r"export const BAR_EDGE_WORD: Record<LaneEdge, string> = \{ start: 'appears', land: 'arrived', leave: 'leaves', gone: 'gone' \}")
+        self.assertIn("collage-bar-line ${edge}", self.bars)
+        self.assertRegex(self.bars, r"\{BAR_EDGE_WORD\[edge\]\}")
+        # the sentence that used to do all this labelling is gone
+        self.assertNotIn(">appears · arrived · leaves · gone<", self.bars)
+
+    def test_every_class_the_legend_and_the_card_use_has_a_rule(self) -> None:
+        defined = defined_classes(self.css)
+        for source, where in ((self.bars, "the timing bars"), (self.v2, "the caption panel")):
+            ghosts = sorted(t for t in class_tokens(source) if t not in defined)
+            self.assertEqual(ghosts, [], f"{where} sets classes the stylesheet never defines: {ghosts}")
+        # and each of them has a rule of its own, not a passing mention as somebody's ancestor
+        for name in ("collage-bar-legend", "collage-bar-legend-item", "collage-bar-legend-chip",
+                     "collage-bar-edge-legend", "cv2-cap-live", "cv2-cap-mat", "cv2-colour", "cv2-fixed"):
+            self.assertTrue(styled_as_block(self.css, name), f".{name} is set by markup but never styled")
+        # the container the old stylesheet already carried a dead hook for is the one being used now
+        self.assertRegex(self.css, r"\.collage-bar-legend\{[^}]*flex-wrap:wrap")
+        self.assertEqual(self.css.count(".collage-bar-legend{"), 1, "a class should not be declared twice")
+        # the edge names hang off the track they label, and out-weigh the ruler's own right-align
+        self.assertIn('className="collage-bar-values collage-bar-edge-legend"', self.bars)
+        self.assertRegex(self.css, r"\.collage-bar-ruler \.collage-bar-edge-legend\{[^}]*gap:9px")
 
 
 if __name__ == "__main__":  # pragma: no cover
@@ -407,7 +586,7 @@ class LookAcrossTest(unittest.TestCase):
         }
         found = sorted(set(re.findall(r'CollageGroupHead id="([a-z-]+)"', self.app)))
         self.assertEqual(len(found), 12, "the old popup's section list changed; reconcile the map above")
-        here = set(re.findall(r'<Section id="([a-z]+)"', self.v2))
+        here = set(re.findall(r'<Section [^>]*?id="([a-z]+)"', self.v2))
         for group, target in sections.items():
             self.assertIn(group, found, f"the old popup no longer has a {group} group")
             self.assertIn(target, here, f"the new interface has no {target} section to hold {group}")

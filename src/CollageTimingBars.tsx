@@ -28,6 +28,10 @@ export type BarLane = 'at' | 'land' | 'leave' | 'until'
  *  the number cells and the release-on-double-click all have to agree about it. */
 export const BAR_FIELD: Record<LaneEdge, BarLane> = { start: 'at', land: 'land', leave: 'leave', gone: 'until' }
 
+/** What each draggable boundary is called, in the legend under the ruler. `BAR_FIELD` says what
+ *  a boundary writes; this says what it means to the person dragging it. */
+export const BAR_EDGE_WORD: Record<LaneEdge, string> = { start: 'appears', land: 'arrived', leave: 'leaves', gone: 'gone' }
+
 export interface CollageTimingBarsProps {
   spec: CollageSpec
   /** Seconds the ruler spans: the slide's own duration when that is longer than the
@@ -303,7 +307,44 @@ export function CollageTimingBars({ spec, duration, selected, onSelected, onChan
           {ticks.map(t => <b key={t} style={{ left: percent(t) }}><s>{Math.round(t)}</s></b>)}
           {showHead && <i className="collage-bar-playhead" style={headStyle}>{clock && <s ref={node => { headTimeRef.current = node }}/>}</i>}
         </div>
-        <span className="collage-bar-values">appears · arrived · leaves · gone</span>
+        {/* A name per draggable line, lined up under the track they belong to — the ruler is
+            where they are, and the words are the only thing that says which of the four is which. */}
+        <span className="collage-bar-values collage-bar-edge-legend">
+          {(['start', 'land', 'leave', 'gone'] as LaneEdge[]).map(edge => (
+            <em key={edge}>{BAR_EDGE_WORD[edge]}<s className={`collage-bar-line ${edge}`}/></em>
+          ))}
+        </span>
+      </div>
+      {/* What the bar is painted from. Every swatch below is the same element the rows use, so
+          the key cannot drift from the picture: `.collage-bar-block` is the green span, the
+          `.collage-bar-zone` children are the arrival and the departure, `.collage-bar-ghost` is
+          the outline of a schedule nobody pinned, and `.collage-bar-handle` is the tail of the
+          outgoing transition. The four words above name the four lines you can drag. */}
+      <div className="collage-bar-legend" role="presentation">
+        <span className="collage-bar-legend-item">
+          <span className="collage-bar-legend-chip"><i className="collage-bar-block"><b className="collage-bar-zone arrive" style={{ width: '58%' }}/></i></span>
+          <b>arriving</b><small>from <em>appears</em> to <em>arrived</em> — the entrance, and how long it takes</small>
+        </span>
+        <span className="collage-bar-legend-item">
+          <span className="collage-bar-legend-chip"><i className="collage-bar-block"/></span>
+          <b>on screen</b><small>the hold between the two moves; double-click the row to hand it back to the schedule</small>
+        </span>
+        <span className="collage-bar-legend-item">
+          <span className="collage-bar-legend-chip"><i className="collage-bar-block"><b className="collage-bar-zone depart" style={{ width: '42%' }}/></i></span>
+          <b>leaving</b><small>from <em>leaves</em> to <em>gone</em> — the exit, at the exit speed you chose</small>
+        </span>
+        <span className="collage-bar-legend-item">
+          <span className="collage-bar-legend-chip"><i className="collage-bar-zone rest" style={{ position: 'absolute', inset: 0 }}/></span>
+          <b>waiting</b><small>seconds inside the motion window when nothing moves — the stagger before it starts, the tail after</small>
+        </span>
+        <span className="collage-bar-legend-item">
+          <span className="collage-bar-legend-chip"><i className="collage-bar-ghost" style={{ position: 'absolute', inset: 0 }}/></span>
+          <b>suggested</b><small>where the schedule would put a pinned photo, so you can see what you overrode</small>
+        </span>
+        <span className="collage-bar-legend-item">
+          <span className="collage-bar-legend-chip"><i className="collage-bar-handle" style={{ position: 'absolute', inset: 0 }}/></span>
+          <b>outgoing transition</b><small>the seconds after the last photo is gone, spent dissolving into the next slide</small>
+        </span>
       </div>
       {rows.map(i => {
         const photo = photos[i]
