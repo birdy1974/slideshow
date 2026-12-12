@@ -894,6 +894,179 @@ class FourBoundaryLaneTests(unittest.TestCase):
 
 
 
+class AuthorArrivalsTest(unittest.TestCase):
+    """What the new interface writes when it is asked to make arrivals longer — and whether the engine
+    then reads that length back.
+
+    The report was that moving the `arrived` line does not change the animation. It does: in both
+    engines an authored `land` outranks the speed multiplier, which `test_collage_normalize.py` and
+    `test_collage_photo_window.py` already pin. What the interface offered *besides* that was an
+    entrance speed slider which an authored `arrived` silently overrides — so the control that keeps
+    working is the one people assume is in charge, and the one they drag looks inert. The speed is gone
+    from this interface; the arrival is written in seconds, into the same field the bar drags. This
+    class is the round trip: starts in, `land` out, length back from the engine.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.node = shutil.which("node")
+        if not cls.node or not DRIVER.exists():
+            raise unittest.SkipTest("needs node and the lane math driver")
+        cls.v2 = (REPO / "src" / "CollageEditorV2.tsx").read_text(encoding="utf-8")
+
+    def _run(self, cases: list[dict]) -> list[dict]:
+        proc = subprocess.run(
+            [self.node, "--experimental-strip-types", str(DRIVER)],
+            input=json.dumps({"cases": cases}), capture_output=True, text=True, timeout=180,
+        )
+        if proc.returncode != 0:
+            self.fail(f"lane math driver failed: {proc.stderr.strip()[:2000]}")
+        return json.loads(proc.stdout)
+
+    MIN = 0.12
+    # Every start here is one the bar can actually produce. The two it cannot produce — a start below
+    # zero, a start it cannot read — get their own tests below, with their own expected numbers, because
+    # the writer's fallback for those is deliberately not the engine's.
+    CASES = [
+        # staggered starts: the same *length* for each photo, not one shared instant
+        {"arrivals": {"starts": [0.4, 2.2, 5.0], "seconds": 1.2, "min": MIN}},
+        {"arrivals": {"starts": [0.0, 1.0], "seconds": 0.3, "min": MIN}},
+        # a pile whose first photo lands on the stagger's own beat
+        {"arrivals": {"starts": [0.0, 0.15, 0.3], "seconds": 0.9, "min": MIN}},
+        # below the floor, and a window dragged shut: still a runnable animation
+        {"arrivals": {"starts": [3.0], "seconds": 0.0, "min": MIN}},
+        {"arrivals": {"starts": [3.0], "seconds": -4, "min": MIN}},
+        # above the ceiling the writer falls back to — the *default* ceiling, with no `max` given, so a
+        # raised fallback cannot hide behind an explicit one — and nonsense
+        {"arrivals": {"starts": [0.5], "seconds": 90, "min": MIN}},
+        {"arrivals": {"starts": [0.5], "seconds": None, "min": MIN}},
+    ]
+    LANDS = [[1.6, 3.4, 6.2], [0.3, 1.3], [0.9, 1.05, 1.2], [3.12], [3.12], [20.5], [0.62]]
+    LENGTHS = [1.2, 0.3, 0.9, MIN, MIN, 20.0, MIN]
+
+    def test_the_pile_control_names_the_photo_it_measured(self) -> None:
+        """A pile-wide row reads one photo's length back to show what it is setting. It has to say which
+        photo, and say it differently when the photo it picked is not the first one."""
+        got = self._run([{"arrivalLabel": [0, 1, 2, -1]}])[0]["arrivalLabel"]
+        self.assertEqual(got, ["the first photo lands", "photo 2 lands", "photo 3 lands", "the first photo lands"])
+
+    def test_the_written_arrivals_are_the_starts_plus_the_length(self) -> None:
+        got = [entry["arrivals"]["lands"] for entry in self._run(self.CASES)]
+        self.assertEqual(got, self.LANDS, "authorArrivals() changed what it writes")
+
+    def test_an_unparseable_start_does_not_poison_the_photos_behind_it(self) -> None:
+        """The writer's fallback and the engine's are two different rules, and this is the fence that
+        says so out loud.
+
+        Given a start it cannot read, `authorArrivals()` puts the arrival at the top of the timeline.
+        `photoStart()` refuses the value entirely and schedules the photo from its neighbours instead —
+        here 0.15 s of default delay, so a `land` of 1.5 reads back as 1.35 s of animation. That is
+        tolerable only because the row never hands it a raw `at`: it feeds the edges the bars measure,
+        which are what the engine agrees on. Asserting the difference is what stops someone "fixing"
+        one side and quietly moving every arrival in a saved project.
+        """
+        entry = self._run([{"arrivals": {"starts": ["abc", 1.0], "seconds": 1.5, "min": self.MIN}}])[0]["arrivals"]
+        self.assertEqual(entry["lands"], [1.5, 2.5], "a photo with an unreadable start must not write NaN")
+        self.assertEqual(entry["lengths"], [1.35, 1.5],
+                         "the preview no longer treats an unreadable start as the top of the timeline")
+
+    def test_a_start_below_zero_is_raised_rather_than_written_negative(self) -> None:
+        """Unreachable from the bar, which clamps the same way — but the writer must not be the thing
+        that puts an arrival before the start of the timeline."""
+        got = self._run([{"arrivals": {"starts": [-1.5], "seconds": 2, "min": self.MIN}}])[0]["arrivals"]["lands"]
+        self.assertEqual(got, [2.0])
+
+    def test_the_engine_reads_the_requested_length_back(self) -> None:
+        """The half that matters: after the write, `entranceLength()` says the seconds that were asked
+        for — except where a floor or a ceiling had to intervene."""
+        lengths = [entry["arrivals"]["lengths"] for entry in self._run(self.CASES)]
+        for want, got, starts in zip(self.LENGTHS, lengths, [c["arrivals"]["starts"] for c in self.CASES]):
+            for i, seconds in enumerate(got):
+                self.assertAlmostEqual(seconds, want, places=3,
+                                       msg="a photo starting at %s does not arrive in %ss (got %s)" % (starts[i], want, seconds))
+
+    def test_the_render_agrees_with_the_preview_about_the_same_write(self) -> None:
+        """Same write, other engine: the arithmetic in Python's words, then the render's own
+        `entrance_length()` on the dict the interface would have saved."""
+        from app.collage import entrance_length, photo_window
+        starts, seconds = [0.4, 2.2, 5.0], 1.2
+        lands = [round(max(at + self.MIN, at + seconds) * 1000) / 1000 for at in starts]
+        self.assertEqual(lands, [1.6, 3.4, 6.2])
+        spec = {"layout": {}, "photos": [{"path": "p.jpg", "at": at, "land": land, "anim": "drop"}
+                                          for at, land in zip(starts, lands)]}
+        self.assertEqual([round(entrance_length(spec, i), 3) for i in range(3)], [1.2, 1.2, 1.2])
+        # and the start the preview measured has to be the start the render uses, or the length means
+        # something different in each place
+        self.assertEqual([round(photo_window(spec, i, 0.0)["start"], 3) for i in range(3)], starts)
+
+    def test_the_speed_still_rules_while_no_arrival_is_authored(self) -> None:
+        """Taking the control out of one interface must not change what a project means. A photo with
+        no `land` is still the animation's own length over the speed, in both engines."""
+        from app.collage import entrance_length
+        pile = {"layout": {}, "photos": [{"path": "p.jpg", "at": 0.0, "anim": "drop", "animSpeed": 2.0}]}
+        self.assertAlmostEqual(entrance_length(pile, 0), 0.275, places=3)
+
+
+    def test_a_ceiling_the_caller_sets_is_respected(self) -> None:
+        """The bar's own ceiling (a photo cannot arrive after the slide ends) has to survive the trip
+        through the writer, or the pile control can push a photo past its outer edge."""
+        entry = self._run([{"arrivals": {"starts": [1.0], "seconds": 8, "min": self.MIN, "max": 6}}])[0]["arrivals"]
+        self.assertEqual(entry["lands"], [7.0])
+        self.assertEqual(entry["lengths"], [6.0])
+
+    def test_an_unparseable_length_writes_the_shortest_arrival_not_none_at_all(self) -> None:
+        entry = self._run([{"arrivals": {"starts": [0.5], "seconds": "nan", "min": self.MIN}}])[0]["arrivals"]
+        self.assertEqual(entry["lands"], [0.62])
+        self.assertEqual(entry["lengths"], [self.MIN])
+
+    def test_a_window_narrower_than_the_floor_is_floored_by_the_engine_not_by_the_writer(self) -> None:
+        """A typed `arrived` goes straight to the field, so a person can author 0.05 s. The engine
+        floors the *animation* at 0.12 s — which means the bar and the preview disagree by the floor,
+        and the disagreement is deliberate. Pinned here in both languages."""
+        entry = self._run([{"arrivals": {"starts": [3.0], "lands": [3.05]}}])[0]["arrivals"]
+        self.assertEqual(entry["lands"], [3.05], "hand-authored arrivals must be echoed, not rewritten")
+        self.assertEqual(entry["lengths"], [self.MIN], "the preview does not floor a window dragged shut")
+        from app.collage import entrance_length
+        py = {"layout": {}, "photos": [{"path": "p.jpg", "at": 3.0, "land": 3.05, "anim": "drop"}]}
+        self.assertAlmostEqual(entrance_length(py, 0), self.MIN, places=6)
+
+    def test_an_arrival_at_the_start_is_not_an_arrival(self) -> None:
+        """`land > start` is the whole difference between "this photo's window is closed" and "the
+        speed is in charge again". Both engines fall back to the animation's own length."""
+        entry = self._run([{"arrivals": {"starts": [2.0], "lands": [2.0]}}])[0]["arrivals"]
+        self.assertEqual(entry["lengths"], [0.55], "a closed window should hand the length back to the speed")
+        from app.collage import entrance_length
+        py = {"layout": {}, "photos": [{"path": "p.jpg", "at": 2.0, "land": 2.0, "anim": "drop"}]}
+        self.assertAlmostEqual(entrance_length(py, 0), 0.55, places=6)
+
+    def test_the_floor_has_one_number_behind_three_names(self) -> None:
+        """The lane calls it `MIN_WINDOW`, the preview `MIN_ENTRANCE_WINDOW`, the render
+        `MIN_ENTRANCE_WINDOW`. The pile control passes the preview's into the lane's maths, so a drift
+        between them is a stepper that writes a window the bar then refuses to draw."""
+        core = (REPO / "src" / "collageCore.ts").read_text(encoding="utf-8")
+        py = (REPO / "backend" / "app" / "collage.py").read_text(encoding="utf-8")
+        lane = (REPO / "src" / "CollageLaneMath.ts").read_text(encoding="utf-8")
+        values = {}
+        for name, source in (("MIN_ENTRANCE_WINDOW", core), ("MIN_ENTRANCE_WINDOW", py), ("MIN_WINDOW", lane)):
+            found = re.search(r"^(?:export const )?%s = (?:float )?([\d.]+)" % name, source, re.M)
+            self.assertIsNotNone(found, f"{name} is no longer a plain constant where it is defined")
+            values[name] = float(found.group(1))
+        self.assertEqual(set(values.values()), {self.MIN}, "the three floors came apart")
+
+    def test_the_interface_asks_the_shared_writer(self) -> None:
+        """One rule, one place: the popup calls `authorArrivals()` and keeps the lock decision to the
+        shared `fieldEditable()` rather than inventing a third one."""
+        v2 = self.v2
+        self.assertEqual(v2.count("authorArrivals({"), 1, "the arrival writer stopped going through the shared maths")
+        self.assertIn("fieldEditable({ locked: photoLocked(now, i), group: true, key: 'land' })", v2)
+        self.assertIn("export function authorArrivals", (REPO / "src" / "CollageLaneMath.ts").read_text(encoding="utf-8"))
+        lane = (REPO / "src" / "CollageLaneMath.ts").read_text(encoding="utf-8")
+        self.assertIn("export function arrivalLabel", lane, "the row built its own idea of which photo it measured")
+        # and the row reads the length back from the first photo it is allowed to move, saying so when
+        # none are: a control with nothing to write is not a control that merely holds still
+        self.assertGreaterEqual(self.v2.count("arrivalProbe"), 2, "arrivalProbe is defined and never used")
+        self.assertIn("every photo keeps its own arrival", self.v2)
+
 class HandleGeometryTest(unittest.TestCase):
     """Where a boundary handle is *painted*, measured out of a rendered tree.
 

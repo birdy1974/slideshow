@@ -11,6 +11,9 @@ import { fileURLToPath } from 'node:url'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const m = await import(path.join(here, '..', '..', 'src', 'CollageLaneMath.ts'))
+// The arrival writer is only meaningful if the engine then *reads* the length back, so this driver
+// imports the same `entranceLength()` the preview uses and answers both halves of the round trip.
+const core = await import(path.join(here, '..', '..', 'src', 'collageCore.ts'))
 
 /** Replay one popup's burst of writes against the module's write-ahead slot.
  *
@@ -86,6 +89,17 @@ for (const c of input.cases) {
     group: c.anchor ? m.groupShift(rect, span, c.from ?? 0, c.to ?? 0, c.anchor, c.others ?? []) : null,
     // the lock: may this field be written for this photo by this edit?
     edit: c.edit ? m.fieldEditable({ locked: !!c.edit.locked, group: !!c.edit.group, key: c.edit.key }) : null,
+    arrivalLabel: c.arrivalLabel ? c.arrivalLabel.map((i) => m.arrivalLabel(Number(i))) : null,
+    arrivalLabel: c.arrivalLabel ? c.arrivalLabel.map((i) => m.arrivalLabel(Number(i))) : null,
+    arrivals: c.arrivals ? (() => {
+      const starts = c.arrivals.starts.map(Number)
+      const lands = c.arrivals.lands !== undefined
+        ? c.arrivals.lands.map(Number)
+        : m.authorArrivals({ starts, seconds: Number(c.arrivals.seconds), min: c.arrivals.min, max: c.arrivals.max })
+      const spec = { layout: {}, photos: starts.map(at => ({ path: 'p.jpg', at, anim: c.arrivals.anim || 'drop' })) }
+      lands.forEach((land, i) => { spec.photos[i].land = land })
+      return { lands, lengths: lands.map((_land, i) => Math.round(core.entranceLength(spec, i) * 1000) / 1000) }
+    })() : null,
     burst: runBurst(m, c.script),
   })
 }
