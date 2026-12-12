@@ -157,10 +157,14 @@ class CollageTimingBarTests(unittest.TestCase):
                       "an unfrozen row has nothing to ghost")
 
     def test_the_playhead_is_on_the_ruler_and_a_click_seeks(self) -> None:
+        """The line is there, the callback is there, and a press on the ground parks a seek instead of
+        firing one. The behavioural half — a drag must not scrub the preview — is in
+        `HandleGeometryTest`, alongside the geometry of the four handles it was colliding with."""
         self.assertIn("playhead?: number", self.bar)
         self.assertIn("onSeek?: (seconds: number) => void", self.bar)
-        self.assertIn("if (onSeek && rect", self.bar)
         self.assertIn("collage-bar-playhead", self.bar)
+        self.assertIn("pendingSeek.current = onSeek && rect", self.bar)
+        self.assertIn("event.type === 'pointerup'", self.bar)
 
 
 if __name__ == "__main__":

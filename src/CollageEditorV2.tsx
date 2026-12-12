@@ -13,7 +13,7 @@
 // `backend/app/collage.py`), snapped to a whole frame of the project's output rate — which
 // is what makes the bar's right edge the truth about where the MP4 ends.
 import { useCallback, useMemo, useRef, useState } from 'react'
-import { ArrowLeftRight, ChevronDown, Clock3, Dice1, Dices, Eye, EyeOff, Frame, ImageIcon, LayoutGrid, ListVideo, Lock, Pencil, RotateCcw, Shuffle, Trash2, Unlock } from 'lucide-react'
+import { ArrowLeftRight, ChevronDown, Clock3, Dice1, Dices, Eye, EyeOff, Frame, ImageIcon, Lock, Pencil, RotateCcw, Shuffle, Trash2, Unlock } from 'lucide-react'
 import { AnimPicker } from './AnimPicker'
 import { BeatStudioPanel } from './BeatStudioPanel'
 // The app's own UI tables and controls, imported rather than re-typed: the labels, the hints and the
@@ -27,6 +27,8 @@ import {
 import { CollageArrangementThumb } from './CollageArrangementThumb'
 import { FontPicker } from './FontPicker'
 import { CollageTimingBars } from './CollageTimingBars'
+import { CollageInterfaceAction, CollageInterfaceSwitch } from './CollageInterfaceSwitch'
+import { BUILD_STAMP } from './buildStamp'
 import { PopupBackdrop } from './layers'
 import { CollageMatchPanel } from './CollageMatchPanel'
 import type { BarLane } from './CollageTimingBars'
@@ -375,7 +377,7 @@ export function CollageEditorV2({
             <span>{photos.length} PHOTO{photos.length === 1 ? '' : 'S'} · {total.toFixed(2)}S · {rate} FPS · {selected.length > 1 ? `${selected.length} SELECTED` : lead !== null ? `PHOTO ${lead + 1}` : 'NOTHING SELECTED'}</span>
           </div>
           <div className="frame-head-actions">
-            {onSwitchEditor && <div className="frame-layout-toggle editor-switch" role="group" aria-label="Collage interface"><button type="button" onClick={onSwitchEditor} title="Close this one and open the collage editor the app has always had — the preview, with every setting in the column beside it. Nothing is saved twice: both editors write the same slide."><LayoutGrid size={14}/><span>Original</span></button><button type="button" className="active" aria-disabled="true" title="The interface you are in — the photo strip and one timing bar per photo under the preview"><ListVideo size={14}/><span>Bars</span></button></div>}
+            <CollageInterfaceSwitch current="bars" onSwitch={onSwitchEditor}/>
             <button type="button" className="btn ghost small" onClick={onClose}>Cancel</button>
             <button type="button" className="btn dark small" onClick={onSave}>{isNew ? 'Add slide' : 'Apply'}</button>
           </div>
@@ -1081,6 +1083,8 @@ export function CollageEditorV2({
         </div>
         <div className="modal-foot">
           <span>{photos.length} of {MAX_COLLAGE_PHOTOS} photos · seed {spec.seed} · {total.toFixed(2)}s · snapped to 1/{rate}s</span>
+          <CollageInterfaceAction current="bars" onSwitch={onSwitchEditor}/>
+          <span className="editor-build" title="when this bundle was built — the answer to ‘I merged it but I still see the old thing’">built {BUILD_STAMP}</span>
           <button className="btn ghost" onClick={onClose}>Cancel</button>
           <button className="btn dark" disabled={!photos.length} onClick={onSave}>Done</button>
         </div>

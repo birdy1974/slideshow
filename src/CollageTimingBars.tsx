@@ -172,6 +172,10 @@ export function CollageTimingBars({ spec, duration, selected, onSelected, onChan
     return list
   }, [order, photos.length])
   const drag = useRef<Held | null>(null)
+  /** A press on the ruler's ground, parked until the pointer says what it was. See `clickTrack`:
+   *  a press that never travels is a click and moves the preview; one that travels is a drag on
+   *  the window and must leave the preview's clock where it was. */
+  const pendingSeek = useRef<number | null>(null)
   const [moving, setMoving] = useState(false)
   const rootRef = useRef<HTMLDivElement | null>(null)
 
@@ -214,6 +218,8 @@ export function CollageTimingBars({ spec, duration, selected, onSelected, onChan
 
   const begin = (index: number, edge: LaneEdge | null) => (event: React.PointerEvent) => {
     if (drag.current) return
+    // Holding a boundary line is never a click on the ground, whatever an earlier gesture left over.
+    if (edge !== null) pendingSeek.current = null
     event.preventDefault()
     event.stopPropagation()
     const win = windowOf(spec, index)
@@ -233,6 +239,10 @@ export function CollageTimingBars({ spec, duration, selected, onSelected, onChan
     const onMove = (event: PointerEvent) => {
       const held = drag.current
       if (!held) return
+      // Two pixels of travel and this gesture is a drag, not a click. Without this the seek that
+      // round four hung on pointer-down fired on its own — grabbing a bar scrubbed the video, which
+      // is exactly what "the start/end handle does not work, the preview time changes" meant.
+      if (Math.abs(event.clientX - held.x0) > 2) pendingSeek.current = null
       const next = held.edge === null
         ? slideWindow(held.rect, span, held.x0, event.clientX, held.win, rate)
         : dragBoundary(held.rect, span, held.x0, event.clientX, held.win, held.edge, rate, held.edge === 'gone' && exitMode(spec, held.index) === 'none' ? 0 : MIN_WINDOW)
@@ -242,16 +252,25 @@ export function CollageTimingBars({ spec, duration, selected, onSelected, onChan
         held.group.forEach((g, k) => write(g.index, moved[k]))
       }
     }
-    const off = () => { drag.current = null; setMoving(false) }
+    const finish = (event: Event) => {
+      const at = pendingSeek.current
+      pendingSeek.current = null
+      drag.current = null
+      setMoving(false)
+      // Only a release counts. A pointercancel means the gesture was taken by the browser (a
+      // scroll, a lost window), and its parked click must not jump the preview behind the user's
+      // back; a release that only now looks at the clock never moved anything either way.
+      if (at !== null && event.type === 'pointerup') onSeek?.(at)
+    }
     window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', off)
-    window.addEventListener('pointercancel', off)
+    window.addEventListener('pointerup', finish)
+    window.addEventListener('pointercancel', finish)
     return () => {
       window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', off)
-      window.removeEventListener('pointercancel', off)
+      window.removeEventListener('pointerup', finish)
+      window.removeEventListener('pointercancel', finish)
     }
-  }, [moving, span, rate, spec, write])
+  }, [moving, span, rate, spec, write, onSeek])
 
   /** A click on the ruler's ground: no boundary is held, so it is either a seek (the
    *  preview goes there) or, with Shift, a pin of the nearest boundary to that frame. */
@@ -276,9 +295,9 @@ export function CollageTimingBars({ spec, duration, selected, onSelected, onChan
       event.preventDefault()
       return
     }
-    if (onSeek && rect && Number.isFinite(rect.width) && rect.width > 8) {
-      onSeek(Math.floor(Math.max(0, Math.min(span, ((event.clientX - rect.left) / rect.width) * span)) * rate + 0.5) / rate)
-    }
+    pendingSeek.current = onSeek && rect && Number.isFinite(rect.width) && rect.width > 8
+      ? Math.floor(Math.max(0, Math.min(span, ((event.clientX - rect.left) / rect.width) * span)) * rate + 0.5) / rate
+      : null
     begin(index, null)(event)
   }
 
@@ -372,6 +391,15 @@ export function CollageTimingBars({ spec, duration, selected, onSelected, onChan
                    title={`On screen, still, for ${Math.max(0, win.leave - win.land).toFixed(2)} s`}/>
                 <b className="collage-bar-zone depart" style={{ left: `${zone.depart.left}%`, width: `${zone.depart.width}%` }}
                    title={`Leaving over ${Math.max(0, win.gone - win.leave).toFixed(2)} s · ${exitLabel(spec, i)}`}/>
+              </div>
+              {/* The four draggable boundaries, as children of the TRACK. Their `left` comes from
+                  `percent()`, which is a fraction of the track, and a browser resolves a
+                  percentage `left` against the element's own containing block — which for a child
+                  of `.collage-bar-block` is the bar, not the timeline. Nested there, all four lines
+                  were squeezed into the bar's left-hand part (the `gone` handle of a 4-second photo
+                  in an 8.9-second slide painted at 22% of the row instead of 45%), so the edge you
+                  could see had no handle on it and a press there hit the track. The zones above
+                  stay inside the bar: their percentages are measured in bar time, by `zoneOf`. */}
                 {(['start', 'land', 'leave', 'gone'] as LaneEdge[]).map(edge => (
                   <button type="button" key={edge} className={`collage-bar-line ${edge}`}
                           style={{ left: percent(win[edge]) }}
@@ -382,7 +410,6 @@ export function CollageTimingBars({ spec, duration, selected, onSelected, onChan
                               : edge === 'leave' ? `Drag: when its exit begins · ${win.leave.toFixed(2)}s`
                                 : `Drag: when it is fully gone · ${win.gone.toFixed(2)}s · ${exitLabel(spec, i)}`}/>
                 ))}
-              </div>
               {showHead && <i className="collage-bar-playhead" style={headStyle}/>}
             </div>
             <span className="collage-bar-values">

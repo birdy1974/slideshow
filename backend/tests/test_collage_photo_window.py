@@ -894,6 +894,91 @@ class FourBoundaryLaneTests(unittest.TestCase):
 
 
 
+class HandleGeometryTest(unittest.TestCase):
+    """Where a boundary handle is *painted*, measured out of a rendered tree.
+
+    Four things were wrong and none of them are visible to a test that only calls the maths: the
+    handles were children of `.collage-bar-block`, and a percentage `left` resolves against the
+    element's containing block — so all four landed inside the bar's left-hand part, the edges the
+    user aims at had nothing grabbable on them, and a press there reached the track, which (since
+    the playhead feature) scrubs the preview. Hence: render, walk, measure.
+    """
+
+    MARKUP = Path(__file__).resolve().parent / "collage_bar_markup.mjs"
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.node = shutil.which("node")
+        if not cls.node or not cls.MARKUP.exists():
+            raise unittest.SkipTest("needs node and the markup driver")
+        missing = [rel for rel in ("node_modules/typescript/lib/tsc.js", "node_modules/react-dom/server.node.js",
+                                    "node_modules/@types/react/index.d.ts") if not (REPO / rel).exists()]
+        if missing:
+            raise unittest.SkipTest(f"the markup harness needs {', '.join(missing)}")
+        proc = subprocess.run([cls.node, str(cls.MARKUP), str(REPO)],
+                              capture_output=True, text=True, timeout=300)
+        # Anything else is a failure, never a skip: a component that cannot be compiled or rendered is
+        # exactly what this fence exists to notice, and a skipped class has been seen letting a mutant
+        # through while the rest of the run printed OK.
+        if proc.returncode != 0:
+            cls.fail(f"the timing bars could not be rendered: {proc.stderr.strip()[:600]}")
+        cls.data = json.loads(proc.stdout)
+        cls.bars = [row for row in cls.data["rows"] if row["lines"]]
+
+    def test_every_photo_renders_four_handles(self) -> None:
+        self.assertEqual(len(self.bars), self.data["photos"], "a photo stopped drawing its window")
+        for row in self.bars:
+            self.assertEqual(sorted(l["edge"] for l in row["lines"]), ["gone", "land", "leave", "start"],
+                             "the four authored boundaries are the whole interface here")
+
+    def test_a_handle_is_a_child_of_the_track(self) -> None:
+        """The regression itself. Nested in the bar, `left` was a fraction of the *bar*."""
+        for row in self.bars:
+            for line in row["lines"]:
+                self.assertEqual(line["parent"], "track",
+                                 f"the {line['edge']} handle went back inside the bar; it would paint at "
+                                 f"{line['at']:.2f}% instead of {row['expected'][line['edge']]:.2f}% of the timeline")
+
+    def test_a_handle_is_painted_at_the_time_the_engine_means(self) -> None:
+        span = self.data["span"]
+        self.assertGreater(span, 0)
+        for row in self.bars:
+            for line in row["lines"]:
+                want = row["expected"][line["edge"]] / span * 100
+                self.assertAlmostEqual(line["at"], want, delta=0.02,
+                                       msg=f"{line['edge']} is not on its own second")
+
+    def test_the_first_and_last_handle_are_the_edges_of_the_bar(self) -> None:
+        """What makes them findable: the bar's two ends *are* the appears/gone handles."""
+        for row in self.bars:
+            left, right = row["block"]["left"], row["barRight"]
+            at = {l["edge"]: l["at"] for l in row["lines"]}
+            self.assertAlmostEqual(at["start"], left, delta=0.02)
+            self.assertAlmostEqual(at["gone"], right, delta=0.02)
+            self.assertLess(at["start"], at["land"], "arriving has no seconds to show")
+            self.assertLessEqual(at["land"], at["leave"])
+
+    def test_a_handle_is_a_button(self) -> None:
+        """Grabbable and reachable. A stray <div> would keep the maths and lose both."""
+        self.assertIn("button", self.data["lineTags"])
+
+    def test_the_track_seeks_on_release_and_not_on_press(self) -> None:
+        """A press on the ground is a *candidate* seek. Round four hung it on pointerdown, so every
+        attempt to grab a bar began by scrubbing the video — which is the report verbatim."""
+        bar = (REPO / "src" / "CollageTimingBars.tsx").read_text(encoding="utf-8")
+        self.assertIn("pendingSeek.current = onSeek && rect", bar, "the seek is fired again, not parked")
+        self.assertIn("if (Math.abs(event.clientX - held.x0) > 2) pendingSeek.current = null", bar,
+                      "a drag no longer cancels the parked click")
+        self.assertIn("if (at !== null && event.type === 'pointerup') onSeek?.(at)", bar,
+                      "the seek left the release; a press scrubs the preview again")
+        # the press handler itself must not reach the clock
+        press = bar[bar.index("const clickTrack"):bar.index("if (!photos.length) return null")]
+        self.assertNotIn("onSeek(", press, "clickTrack is calling the clock directly again")
+
+    def test_holding_a_boundary_discards_any_parked_click(self) -> None:
+        bar = (REPO / "src" / "CollageTimingBars.tsx").read_text(encoding="utf-8")
+        self.assertIn("if (edge !== null) pendingSeek.current = null", bar)
+
 class FieldEditableTest(unittest.TestCase):
     """The lock is a rule about *group* edits, and the bug it caused was absolute: the button that
     unlocks a photo wrote through the same guard the lock refused, so a locked photo stayed locked
