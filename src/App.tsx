@@ -21,8 +21,8 @@ import { animHasDirection, animLabelOf, animSpeed, ANIM_FAMILIES, COLLAGE_GEOM_C
   captionFontFamily, captionLayout, captionBox, captionClasses, COLLAGE_BG_FITS, lastPhotoGone, photoCaption, photoHidden, photoEdges, type CollageCaption, type CollageBgFit, type CollageExit, type CollageFrameShape, type CollageLookAnim, type CollageMotion, type CollagePhoto, type CollageShape, type CollageSpec, type CollageStickers } from './collageCore'
 import { MovieEditor, movieIsTrimmed, movieKeptLabel } from './MovieEditor'
 import { CollageEditorV2 } from './CollageEditorV2'
-import { CollageInterfaceAction, CollageInterfaceSwitch } from './CollageInterfaceSwitch'
-import { BUILD_STAMP } from './buildStamp'
+import { CollageBuildNote, CollageInterfaceAction, CollageInterfaceSwitch } from './CollageInterfaceSwitch'
+import { noteBuildRevision } from './buildStamp'
 import { CollageMatchPanel } from './CollageMatchPanel'
 import { BeatStudioPanel } from './BeatStudioPanel'
 import { applySplitPlan, planSplit, SPLIT_MIN } from './slideSplit'
@@ -1806,7 +1806,7 @@ function App() {
   }
   useEffect(()=>{
     const restore=async()=>{try{
-      const health=await fetch('/api/health');if(!health.ok)throw new Error();const healthData=await health.json();setCapabilities(healthData.capabilities);setUploadsStatus(healthData.uploads||null);setBackendOnline(true)
+      const health=await fetch('/api/health');if(!health.ok)throw new Error();const healthData=await health.json();setCapabilities(healthData.capabilities);noteBuildRevision(healthData.revision);setUploadsStatus(healthData.uploads||null);setBackendOnline(true)
       const list=await fetch('/api/projects').then(r=>r.json())
       if(list.length){const saved=await fetch(`/api/projects/${list[0].id}`).then(r=>r.json());applySavedProject(saved);await resumeActiveJob(list[0].id);return}
     }catch{setBackendOnline(false)}
@@ -6138,7 +6138,7 @@ function CollageEditor({ item, isNew = false, stacked = false, livePatch, onSave
         <p><Info size={13}/> 6–10 photos per collage render best. Photos are fitted into {spec.shape === 'native' ? 'their native (landscape or portrait)' : spec.shape === '3:4' || spec.shape === '9:16' || spec.shape === '2:3' ? 'portrait' : spec.shape === 'square' ? 'square' : 'landscape'} mats with a frame and a soft shadow, exactly as the preview shows. Order matters: later photos land on top.</p>
       </aside>
     </div>
-    <div className="modal-foot"><span>{photos.length} of {MAX_COLLAGE_PHOTOS} photos · seed {spec.seed}{total > 0 ? ` · ${total}s` : ''}</span><CollageInterfaceAction current="original" onSwitch={onSwitchEditor}/><span className="editor-build" title="when this bundle was built — the answer to ‘I merged it but I still see the old thing’">built {BUILD_STAMP}</span><button className="btn ghost" onClick={onClose}>Cancel</button><button className="btn dark" disabled={!photos.length} onClick={onSave}><Check size={14}/> Done</button></div>
+    <div className="modal-foot"><span>{photos.length} of {MAX_COLLAGE_PHOTOS} photos · seed {spec.seed}{total > 0 ? ` · ${total}s` : ''}</span><CollageInterfaceAction current="original" onSwitch={onSwitchEditor}/><CollageBuildNote/><button className="btn ghost" onClick={onClose}>Cancel</button><button className="btn dark" disabled={!photos.length} onClick={onSave}><Check size={14}/> Done</button></div>
   </div></div>
 }
 /** The empty storyline, for the browser's default prop. A literal `[]` in the

@@ -27,8 +27,7 @@ import {
 import { CollageArrangementThumb } from './CollageArrangementThumb'
 import { FontPicker } from './FontPicker'
 import { CollageTimingBars } from './CollageTimingBars'
-import { CollageInterfaceAction, CollageInterfaceSwitch } from './CollageInterfaceSwitch'
-import { BUILD_STAMP } from './buildStamp'
+import { CollageBuildNote, CollageInterfaceAction, CollageInterfaceSwitch } from './CollageInterfaceSwitch'
 import { PopupBackdrop } from './layers'
 import { CollageMatchPanel } from './CollageMatchPanel'
 import type { BarLane } from './CollageTimingBars'
@@ -1084,7 +1083,7 @@ export function CollageEditorV2({
         <div className="modal-foot">
           <span>{photos.length} of {MAX_COLLAGE_PHOTOS} photos · seed {spec.seed} · {total.toFixed(2)}s · snapped to 1/{rate}s</span>
           <CollageInterfaceAction current="bars" onSwitch={onSwitchEditor}/>
-          <span className="editor-build" title="when this bundle was built — the answer to ‘I merged it but I still see the old thing’">built {BUILD_STAMP}</span>
+          <CollageBuildNote/>
           <button className="btn ghost" onClick={onClose}>Cancel</button>
           <button className="btn dark" disabled={!photos.length} onClick={onSave}>Done</button>
         </div>

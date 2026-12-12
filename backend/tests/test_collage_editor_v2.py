@@ -542,10 +542,20 @@ class InterfaceSwitchTest(unittest.TestCase):
                       "the stamp plugin is installed but substitutes nothing")
         stamp = (REPO / "src" / "buildStamp.ts").read_text(encoding="utf-8")
         self.assertIn("typeof __BUILD__ === 'string' ? __BUILD__ : 'unbuilt'", stamp)
-        self.assertIn("{BUILD_STAMP}", self.v2)
-        self.assertIn("{BUILD_STAMP}", self.app)
         env = (REPO / "src" / "vite-env.d.ts").read_text(encoding="utf-8")
         self.assertIn("declare const __BUILD__: string", env)
+        # one component says it, in both footers, so the two popups cannot word it apart
+        for source, who in ((self.v2, "bars"), (self.app, "original")):
+            self.assertIn("<CollageBuildNote/>", source, f"the {who} footer stopped saying which build it is")
+        shared = (REPO / "src" / "CollageInterfaceSwitch.tsx").read_text(encoding="utf-8")
+        self.assertIn("built {BUILD_STAMP}", shared)
+        self.assertIn("useSyncExternalStore(subscribeBuildRevision, readBuildRevision, readBuildRevision)", shared)
+        # and the commit comes from the endpoint that has always returned it
+        stamp = (REPO / "src" / "buildStamp.ts").read_text(encoding="utf-8")
+        self.assertIn("value.trim().slice(0, 12)", stamp)
+        self.assertIn("noteBuildRevision(healthData.revision)", self.app)
+        backend = (REPO / "backend" / "app" / "main.py").read_text(encoding="utf-8")
+        self.assertIn('"revision": settings.revision[:12] or \"untracked\"', backend)
 
 class LookAcrossTest(unittest.TestCase):
     """Four things were still wrong with the second interface after it wore the app's clothes: a way

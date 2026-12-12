@@ -12,3 +12,27 @@
  *  compiled without the plugin — a Node driver, say — still loads instead of throwing.
  */
 export const BUILD_STAMP: string = typeof __BUILD__ === 'string' ? __BUILD__ : 'unbuilt'
+
+/** Which commit the backend reports, once `/api/health` has answered. An empty string means the
+ *  health check has not landed yet (or there is no backend, as in a static preview).
+ *
+ *  This is not a second way of answering the same question — the container already bakes
+ *  `SLIDESHOW_REVISION` in and `/api/health` already returns it (see `config.revision` and the
+ *  `revision` key in main.py). It was simply never shown anywhere, so the only person who could
+ *  answer 'which commit am I running' was someone with a terminal. */
+let revision = ''
+const listeners = new Set<() => void>()
+
+export function noteBuildRevision(value: unknown): void {
+  const next = typeof value === 'string' ? value.trim().slice(0, 12) : ''
+  if (next === revision) return
+  revision = next
+  for (const notify of listeners) notify()
+}
+
+export function readBuildRevision(): string { return revision }
+
+export function subscribeBuildRevision(notify: () => void): () => void {
+  listeners.add(notify)
+  return () => { listeners.delete(notify) }
+}
