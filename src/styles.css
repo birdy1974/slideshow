@@ -2433,3 +2433,26 @@ html.modal-open,html.modal-open body{overflow:hidden}
 .chapter-flag.on{border-color:#c9dcae;background:#f2f7e7;color:#54702a}
 .overview-segment-wrap.chapter-open{position:relative}
 .chapter-tick{position:absolute;left:-3px;top:-7px;z-index:3;display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;border-radius:50%;background:#54702a;color:#fff;border:1px solid #fbfbf9;pointer-events:auto;cursor:help}
+
+/* B8 — the marker studio. The strip spans the slide's own content seconds, so a marker sits where
+   the photo lands and the ruler is the same one the timing lane above it draws. Peaks are the
+   soundtrack's envelope (`/api/media/waveform`, kept range only); a switched-off marker keeps its
+   place in the project and goes hollow, because the engines never see it. */
+.beat-studio{display:flex;flex-direction:column;gap:6px}
+.beat-strip{position:relative;height:56px;min-width:0;border:1px solid #31352c;border-radius:6px;background:repeating-linear-gradient(90deg,#23261f,#23261f 1px,#282c23 1px,#282c23 3px);overflow:hidden;cursor:copy}
+.beat-strip.dragging{cursor:ew-resize}
+.beat-strip:focus-visible{outline:2px solid #7c9a4c;outline-offset:1px}
+.beat-wave{position:absolute;inset:0;display:block;opacity:.5}
+.beat-wave i{position:absolute;bottom:0;display:block;background:#4d5546;border-radius:1px}
+.beat-marker{position:absolute;top:2px;bottom:2px;transform:translateX(-50%);width:13px;display:inline-flex;align-items:flex-start;justify-content:center;padding:0;border:0;background:transparent;color:#c9dcae;cursor:pointer}
+.beat-marker i{width:2px;height:100%;background:currentColor;border-radius:1px;box-shadow:0 0 0 1px #171a14}
+.beat-marker:hover{color:#eaf3d4}
+.beat-marker.off{color:#6d7368}
+.beat-marker.off svg{margin-top:3px}
+.beat-empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font:600 11px Manrope;color:#7f857a}
+.beat-empty kbd{margin:0 3px;padding:1px 4px;border:1px solid #3d423a;border-radius:3px;background:#1c1f18;font:700 10px Manrope;color:#c9dcae}
+.beat-studio-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font:600 11px Manrope;color:#a8ada2}
+.beat-studio-bar label{display:inline-flex;align-items:center;gap:4px}
+.beat-studio-bar input[type=number]{width:56px}
+.beat-studio-bar .btn.on{border-color:#9db86f;color:#7c9a4c}
+.beat-readout{margin-left:auto;color:#7f857a}

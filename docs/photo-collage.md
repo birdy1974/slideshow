@@ -267,6 +267,17 @@ What follows from a per-photo lane:
   start plus the collage's entrance". A `swing` in the middle of a `fade`
   collage holds the slide up by its own two seconds. A collage whose photos are
   all `none` is still just the hold.
+- **Beat markers are authored data, and the studio owns them.** `beats` is the list both engines read
+  (`next_beat()` / `nextBeat()` snap an arrival forward to it; `beat_punches()` / `beatPunches()` find
+  the punches inside a window), and B8 added the two fields that make it editable rather than
+  inferred: `beatsOff` holds the markers the person switched off — kept in the project so the strip can
+  show and revive them, never read by the engines — and `beatsAuthored` says the list is the person's,
+  which stops the automatic detector overwriting it on the next soundtrack change. All three are
+  absent, not empty, for a slide nobody edited. The rules live in one file per side
+  (`src/beatStudio.ts`, `backend/app/beats.py`) and `backend/tests/beats_studio.mjs` runs the
+  TypeScript under node so they are compared marker for marker; `backend/tests/test_beats.py` is the
+  fence, including the claim the feature rests on — a marker placed in the studio is the moment the
+  photo arrives in the render, because `photo_start()` already snapped to that list.
 - **A swing pins only its own photo.** `pinAnchor(spec, i)` decides where the
   mat's anchor sits — hanging from its top edge instead of centred — in the
   preview (`transform-origin: 50% 0`) *and* in the render, where the sprite
