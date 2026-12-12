@@ -31,13 +31,13 @@ import { CollageBuildNote, CollageInterfaceAction, CollageInterfaceSwitch } from
 import { PopupBackdrop } from './layers'
 import { CollageMatchPanel } from './CollageMatchPanel'
 import type { BarLane } from './CollageTimingBars'
-import { LANE_FPS, beginWrite, fieldEditable, nextSelection, recordWrite } from './CollageLaneMath'
+import { arrivalLabel, authorArrivals, LANE_FPS, beginWrite, fieldEditable, nextSelection, recordWrite } from './CollageLaneMath'
 import type { BurstSlot } from './CollageLaneMath'
 import type { CollageAnimation, CollageBgFit, CollageCaption, CollageCaptionFull, CollageExit, CollageExitChoice, CollageFrame, CollageFrameShape, CollageLookAnim, CollageMotion, CollagePhoto, CollageSpec, CollageStickers } from './collageCore'
 import type { MotionClock } from './textMotionScene'
 import {
   ANIM_FAMILIES, COLLAGE_BG_FITS, COLLAGE_EXIT_ROWS, COLLAGE_FRAME_SHAPES,
-  CAPTION_DEFAULTS, CAPTION_PLACES, CAPTION_SIZE_MAX, CAPTION_SIZE_MIN, captionFontFamily, COLLAGE_LAYOUTS_ALL, MAX_COLLAGE_PHOTOS, animHasDirection, animLabelOf, animSpeed, arrangementSlots,
+  CAPTION_DEFAULTS, CAPTION_PLACES, CAPTION_SIZE_MAX, CAPTION_SIZE_MIN, captionFontFamily, COLLAGE_LAYOUTS_ALL, MAX_COLLAGE_PHOTOS, MIN_ENTRANCE_WINDOW, animHasDirection, animLabelOf, arrangementSlots,
   collageTemplate, COLLAGE_TARGET_MOTIONS, COLLAGE_TEMPLATES, exitTotal, freeFromDisplayed,
   MOTION_AMOUNT_MAX, MOTION_AMOUNT_MIN, MOTION_DURATION_MAX, MOVE_RANGE, TURN_RANGE, photoLookAnim, photoMotion, photoSize, photoTurnTo, scaleAllPhotoSizes,
   baseDuration, collageDuration, collageShuffle, defaultDelay, entranceLength, exitChoice,
@@ -231,6 +231,32 @@ export function CollageEditorV2({
     const cap = { ...(photoCaption(specNow(), index) ?? ({} as CollageCaptionFull)), ...change }
     setField(index, 'caption', cap.text && cap.text.trim() ? cap : undefined)
   }
+  /**
+   * Give every photo the same number of arrival seconds.
+   *
+   *  It writes each photo's own `land` at `start + seconds` — the field the arrived line drags —
+   *  rather than a multiplier that an authored `arrived` silently outranks. So the bar, this stepper
+   *  and the render cannot disagree about who owns the arrival. The start comes from the same
+   *  `photoEdges()` the bars measure, which is what keeps a schedule-owned pile consistent, and a
+   *  locked photo is left alone by the same shared rule every other group write asks.
+   */
+  const setAllArrivals = (seconds: number) => {
+    const now = specNow()
+    const list = now.photos ?? []
+    if (!list.length) return
+    const lands = authorArrivals({ starts: list.map((_, i) => photoEdges(now, i, 0).start), seconds, min: MIN_ENTRANCE_WINDOW })
+    setSpec({
+      photos: list.map((photo, i) => fieldEditable({ locked: photoLocked(now, i), group: true, key: 'land' })
+        ? { ...photo, land: lands[i] }
+        : photo),
+    })
+  }
+
+  /* Which photo the pile control reads its length back from: the first one it is actually allowed to
+     move. Read photo 0 while photo 0 is locked and the stepper shows a number that refuses to change —
+     indistinguishable from the dead control this row replaced. */
+  const arrivalProbe = photos.findIndex((_photo, i) => fieldEditable({ locked: photoLocked(spec, i), group: true, key: 'land' }))
+
   const setLaneSeconds = (index: number, lane: BarLane, seconds: string) => {
     const v = seconds === '' ? NaN : Number(seconds)
     setField(index, lane as keyof CollagePhoto, Number.isFinite(v) && v >= 0 ? Math.round(Math.min(600, v) * 1000) / 1000 : undefined)
@@ -485,14 +511,20 @@ export function CollageEditorV2({
                   {animHasDirection(focus.anim ?? spec.animation) && <button type="button" className={`cv2-tog${focus.animDir === 1 ? ' on' : ''}`}
                     title="Mirror this photo's reveal on its own axis — a wipe up becomes a wipe down"
                     onClick={() => setField(lead, 'animDir', focus.animDir === 1 ? undefined : 1)}>reversed</button>}
-                  <label title="How fast this photo's entrance runs, on top of the collage's own speed"><small>speed</small>
-                    <input type="range" min={0.05} max={2} step={0.05} value={animSpeed(spec, lead)}
-                           onChange={event => setField(lead, 'animSpeed', Number(event.target.value) === 1 ? undefined : Number(event.target.value))}/>
-                    <b>{animSpeed(spec, lead).toFixed(2)}×</b></label>
+                  {/* No entrance speed in this interface, on purpose. `entranceLength()` lets an
+                      authored `arrived` outrank the multiplier — the animation fills the span the bar
+                      declares — so the moment the bar is used, a speed knob is a control that does
+                      nothing. A control that goes dead when the main control is touched is exactly
+                      what reports as "changing arrived does not adjust the speed". The seconds are
+                      shown instead, with the name of whatever sets them. The original popup keeps its
+                      slider, because it has no bar — and a project that already carries a speed keeps
+                      it: the readout below counts it. */}
                   <button type="button" className={`cv2-tog${focus.animLock ? ' on' : ''}`}
                           title="Keep this photo's entrance when the collage rolls the others"
                           onClick={() => setField(lead, 'animLock', !focus.animLock || undefined)}><Lock size={12}/> keep</button>
-                  <span className="cv2-note">{entranceLength(spec, lead).toFixed(2)}s of arriving · {photoDelay(spec, lead).toFixed(2)}s wait · {animHint(focus.anim ?? spec.animation, false)}</span>
+                  <span className="cv2-note">{entranceLength(spec, lead).toFixed(2)}s of arriving ·{' '}
+                    {photoLand(spec, lead) !== undefined ? 'set by the arrived line' : 'the move at the collage speed'} ·{' '}
+                    {photoDelay(spec, lead).toFixed(2)}s wait · {animHint(focus.anim ?? spec.animation, false)}</span>
                 </div>
 
                 <div className="cv2-row">
@@ -879,14 +911,16 @@ export function CollageEditorV2({
               <small className="collage-anim-hint">{animHint(spec.animation, false)}</small>
               <div className="cv2-row">
                 <span className="cv2-lab">Arrival</span>
-                <label title="How fast the photos arrive: one multiplier for the whole entrance — the sweep, the fade-in, a pendulum's swing and the export's step-by-step masks together. The slide length follows."><small>speed</small>
-                  <input type="range" min={0.05} max={2} step={0.05} disabled={!anyEntrance} value={animSpeed(spec)}
-                         onChange={event => { const v = Math.round(Number(event.target.value) * 20) / 20; setSpec({ animSpeed: v === 1 ? undefined : v }) }}/>
-                  <b>{animSpeed(spec).toFixed(2)}×</b></label>
+                <label title="How long every photo takes to arrive. This writes each photo's own `arrived` — the field the bar drags — so the stepper and the bar can never disagree about who owns the arrival, and a photo you have already dragged simply moves to the same length. The slide length follows."><small>all arrive in</small>
+                  <NumberStepper value={arrivalProbe >= 0 ? Math.round(entranceLength(spec, arrivalProbe) * 100) / 100 : MIN_ENTRANCE_WINDOW}
+                                 min={MIN_ENTRANCE_WINDOW} max={20} step={0.05} suffix="s" ariaLabel="Arrival length for every photo"
+                                 onChange={setAllArrivals}/></label>
                 {animHasDirection(spec.animation) && <button type="button" className={`cv2-tog${spec.animDir === 1 ? ' on' : ''}`}
                   title="Run the arrival from the other side — a wipe up becomes a wipe down"
                   onClick={() => setSpec({ animDir: spec.animDir === 1 ? undefined : 1 })}>from the other side</button>}
-                <span className="cv2-note">{photos.length ? `${entranceLength(spec, 0).toFixed(2)}s for the first photo to land` : `${COLLAGE_LAYOUTS_ALL.length} arrangements, ${animLabelOf(spec.animation)} for all of them`}</span>
+                <span className="cv2-note">{!photos.length ? `${COLLAGE_LAYOUTS_ALL.length} arrangements, ${animLabelOf(spec.animation)} for all of them`
+                  : arrivalProbe < 0 ? 'every photo keeps its own arrival, so this sets nothing'
+                  : `${arrivalLabel(arrivalProbe)} ${entranceLength(spec, arrivalProbe).toFixed(2)}s after it appears — drag an arrived line, or set them all here`}</span>
               </div>
               <div className="cv2-row">
                 <span className="cv2-lab">While</span>
@@ -928,14 +962,20 @@ export function CollageEditorV2({
               <small className="collage-anim-hint">{animHint(exitChosen, true)}</small>
               {hasExit && <div className="cv2-row">
                 <span className="cv2-lab">Departure</span>
-                <label title="How fast the photos leave: scales each photo's fly — and the arrival a chosen exit replays — together with the gap between photos. The slide length follows."><small>speed</small>
+                <label title="How fast the photos leave: scales each photo's fly — and the arrival a chosen exit replays — together with the gap between photos. The slide length follows. A photo with both of its departure lines set leaves on that span instead, and this multiplier does not move it."><small>speed</small>
                   <input type="range" min={0.05} max={2} step={0.05} value={exitSpeed(spec)}
                          onChange={event => { const v = Math.round(Number(event.target.value) * 20) / 20; setSpec({ exitSpeed: v === 1 ? undefined : v }) }}/>
                   <b>{exitSpeed(spec).toFixed(2)}×</b></label>
                 <button type="button" className={`cv2-tog${spec.exitReverse === true ? ' on' : ''}`}
                         title="Flip the order the photos leave: the last (top) photo disappears first instead of the first one."
                         onClick={() => setSpec({ exitReverse: spec.exitReverse ? undefined : true })}>reverse order</button>
-                <span className="cv2-note">{exitTotal(spec).toFixed(2)}s of leaving · the tiles above play the departure the preview and the MP4 run</span>
+                <span className="cv2-note">{exitTotal(spec).toFixed(2)}s of leaving · the tiles above play the departure the preview and the MP4 run{(() => {
+                  // The same reason the entrance has no speed here: two authored lines ARE the timing, and
+                  // a multiplier the bar has already overridden has to say so rather than simply go quiet.
+                  const owned = photos.filter((_photo, i) => photoLeave(spec, i) !== undefined
+                    && photoUntil(spec, i) !== undefined).length
+                  return owned ? ` · ${owned} ${owned === 1 ? 'leaves' : 'leave'} on their own lines` : ''
+                })()}</span>
               </div>}
             </Section>
 

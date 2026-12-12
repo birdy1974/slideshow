@@ -263,6 +263,35 @@ export function fieldEditable (opts: { locked: boolean, group: boolean, key: str
   return !opts.group || !opts.locked
 }
 
+/**
+ * The `arrived` values that give every photo the same number of arrival seconds.
+ *
+ *  The new interface sets the arrival by writing each photo's own `land` rather than by a speed
+ *  multiplier, because `entranceLength()` — in both engines — lets an authored `land` outrank that
+ *  multiplier. Kept as arithmetic on starts, so the numbers can be answered by the lane driver and
+ *  asserted against the render's own reading, and so a caller that has already decided *which*
+ *  photos may be written (the shared `fieldEditable()` rule) owns that decision alone.
+ *
+ *  `seconds` is measured from each photo's own start, which is what makes a pile of staggered
+ *  arrivals arrive *equally long* rather than at one shared instant.
+ */
+export function authorArrivals (opts: { starts: number[], seconds: number, min: number, max?: number }): number[] {
+  const ceiling = opts.max ?? 20
+  // A cleared or unparseable field is not "no arrival"; it is the shortest one that still runs.
+  const want = Number.isFinite(opts.seconds) ? opts.seconds : opts.min
+  return opts.starts.map(start => {
+    const from = Number.isFinite(start) ? Math.max(0, start) : 0
+    return Math.round(Math.min(from + ceiling, Math.max(from + opts.min, from + want)) * 1000) / 1000
+  })
+}
+
+/** How a pile-wide control names the photo it just measured. `authorArrivals()` writes every editable
+ *  photo, and the row reads one of them back — the first it is allowed to move. Naming it is the
+ *  difference between a note that is true and one that quietly describes a locked photo. */
+export function arrivalLabel (index: number): string {
+  return index <= 0 ? 'the first photo lands' : `photo ${index + 1} lands`
+}
+
 export interface BurstSlot<T> { source: unknown; spec: T }
 
 /** The spec to edit right now, and the slot to keep for the next write. */

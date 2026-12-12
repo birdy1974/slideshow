@@ -659,7 +659,10 @@ class LookAcrossTest(unittest.TestCase):
         """Every pile-wide field the shipped editor writes. `setSpec({...})` is the one door both
         popups write through, so a field absent here is a setting that cannot be reached from this
         interface at all — and the MP4 already reads all of them."""
-        for field in ("hold", "beatSync", "stickers", "camera", "seed", "animDir", "animSpeed",
+        # `animSpeed` is deliberately absent: an authored `arrived` outranks it, so the multiplier is a
+        # control the bar switches off. `EntranceSpeedRemovedTest` holds that removal; the field is still
+        # written by the original editor and still honoured by both engines.
+        for field in ("hold", "beatSync", "stickers", "camera", "seed", "animDir",
                       "exitSpeed", "exitReverse", "animFamilies", "animOneOfEach", "animSeed",
                       "randomSizeMin", "randomSizeMax", "backgroundFit", "gap", "slot"):
             self.assertRegex(self.v2, r"%s[?]?: " % field, f"{field} is not writable in the new interface")
@@ -724,8 +727,17 @@ class LookAcrossTest(unittest.TestCase):
         for group, target in sections.items():
             self.assertIn(group, found, f"the old popup no longer has a {group} group")
             self.assertIn(target, here, f"the new interface has no {target} section to hold {group}")
-        # and every per-photo lane the old popup can write is reachable here too
+        # and every per-photo lane the old popup can write is reachable here too — apart from the ones
+        # this interface drops on purpose, which are listed with the reason so a return is a decision
+        # someone has to make rather than a typo that quietly re-adds a dead control.
+        dropped = {"animSpeed": "an authored `arrived` outranks the multiplier in both engines, so the "
+                                "slider goes dead the first time the bar is used; the arrival is written in "
+                                "seconds instead (see EntranceSpeedRemovedTest and AuthorArrivalsTest)"}
         for lane in ("anim", "animDir", "animSpeed", "animLock", "exit", "motion", "lookAnim", "at", "until"):
+            if lane in dropped:
+                self.assertNotIn(lane, self.v2, f"{lane} is back in the timing interface: {dropped[lane]}")
+                self.assertIn(lane, self.app, f"the original editor lost {lane} too; the drop was scoped")
+                continue
             self.assertTrue("'%s'" % lane in self.v2 or "%s:" % lane in self.v2,
                             f"photo's own {lane} lane is not reachable in the new interface")
 
@@ -747,3 +759,96 @@ class LookAcrossTest(unittest.TestCase):
         self.assertIn("headTimeRef.current.textContent", self.bars, "the line's readout is not updated with it")
         self.assertRegex(self.css, r"\.collage-bar-playhead s\{[^}]*var\(--lime\)")
         self.assertRegex(self.css, r"\.collage-bar\.live-head\{[^}]*padding-top")
+
+class EntranceSpeedRemovedTest(unittest.TestCase):
+    """The timing interface has no entrance speed, on purpose.
+
+    The report was that changing a photo's arrival did not change the animation. It does: in both
+    engines an authored `land` outranks the multiplier, which `AuthorArrivalsTest` and
+    `test_collage_normalize.py` pin. What made it look otherwise is that the interface also offered an
+    entrance *speed* slider beside it — and a photo whose `arrived` you have touched no longer reads its
+    speed at all. So the control that keeps working is the one nobody touches, and the one they drag
+    looks inert. Seconds have one advantage a multiplier never had: they name the length the bar draws.
+
+    These fences hold the removal in place, and hold it *scoped*: the Original interface, the spec
+    format and both engines still speak of a speed, so a project made before this change means exactly
+    what it meant.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.v2 = (REPO / "src" / "CollageEditorV2.tsx").read_text(encoding="utf-8")
+        cls.app = (REPO / "src" / "App.tsx").read_text(encoding="utf-8")
+        cls.core = (REPO / "src" / "collageCore.ts").read_text(encoding="utf-8")
+        cls.py = (REPO / "backend" / "app" / "collage.py").read_text(encoding="utf-8")
+        cls.lane = (REPO / "src" / "CollageLaneMath.ts").read_text(encoding="utf-8")
+
+    def _entrance_row(self) -> str:
+        start = self.v2.index('<span className="cv2-lab">Entrance</span>')
+        return self.v2[start:self.v2.index("</div>", start)]
+
+    def test_the_timing_interface_never_names_a_speed(self) -> None:
+        for word in ("animSpeed", "entranceSpeed", "speedPct"):
+            self.assertNotIn(word, self.v2,
+                             f"the timing interface grew `{word}` back; the arrival owns this length now")
+        row = re.sub(r"/\*.*?\*/", "", self._entrance_row(), flags=re.S)  # the rationale is allowed to use the word
+        self.assertNotIn('type="range"', row, "a multiplier came back into the entrance row")
+        self.assertNotIn("<input", row, "the entrance row grew a field of its own")
+
+    def test_the_entrance_row_still_offers_everything_that_is_not_a_speed(self) -> None:
+        """Removing one control must not take the row with it: the move, the mirror and the lock are
+        all still here, and the row now closes by saying which authority is in charge."""
+        row = self._entrance_row()
+        self.assertIn("AnimPicker", row)
+        self.assertIn("reversed", row)
+        self.assertIn("cv2-tog", row)
+        self.assertNotIn("<input", row, "the entrance row is not supposed to have a field of its own")
+        self.assertIn("set by the arrived line", row, "the row stopped naming what sets its length")
+        self.assertIn("the move at the collage speed", row)
+        self.assertRegex(row, r"entranceLength\(spec, lead\)\.toFixed\(2\)}s of arriving",
+                         "the row no longer reads its length back from the engine")
+
+    def test_the_replacement_is_seconds_written_into_the_field_the_bar_drags(self) -> None:
+        """Not a second knob for the same job: the pile-wide control writes each photo's own `land`,
+        measured from the same edges the bars paint, floored by the same constant the engine uses."""
+        self.assertIn("all arrive in", self.v2, "the pile no longer sets arrivals in seconds")
+        self.assertIn('suffix="s"', self.v2)
+        self.assertIn("authorArrivals({ starts: ", self.v2, "the arrival maths left the shared lane module")
+        self.assertIn("export function authorArrivals", self.lane)
+        self.assertIn("photoEdges(now, i, 0).start", self.v2, "the stepper is not using the bar's own starts")
+        self.assertIn("min: MIN_ENTRANCE_WINDOW", self.v2, "a typed arrival stopped respecting the floor")
+        self.assertIn("{ ...photo, land: lands[i] }", self.v2, "the stepper is not writing the arrival field")
+        self.assertIn("fieldEditable({ locked: photoLocked(now, i), group: true, key: 'land' })", self.v2,
+                      "and it is writing locked photos too")
+        # read back from the same photo it writes, and named as such: photo 0 is not always the target
+        self.assertRegex(self.v2, r"value=\{arrivalProbe >= 0 \? Math\.round\(entranceLength\(spec, arrivalProbe\)",
+                         "the stepper is reading its length back from a photo it may not move")
+        self.assertIn("arrivalLabel(arrivalProbe)", self.v2, "the row stopped saying which photo it measured")
+
+    def test_the_departure_speed_says_when_the_bar_has_already_overridden_it(self) -> None:
+        """The exit multiplier stays — a departure has one length the bar writes only when *both* its
+        lines are set — but it may not go quiet when that happens."""
+        row = self.v2[self.v2.index('<span className="cv2-lab">Departure</span>'):]
+        row = row[:row.index("</div>")]
+        self.assertIn('type="range"', row, "the departure row lost the multiplier that still works")
+        self.assertIn("departure lines set", row, "the control does not say when the bar outranks it")
+        self.assertIn("on their own lines", row, "nothing counts the photos it no longer steers")
+        self.assertIn("photoLeave(spec, i) !== undefined", row)
+
+    def test_the_original_interface_kept_its_speed(self) -> None:
+        """Scoped to the new interface: the editor people have used for a hundred collages still offers
+        the multiplier, per photo and for the pile."""
+        self.assertIn('aria-label="Photo entrance speed"', self.app)
+        self.assertIn("setSpec({ animSpeed:", self.app)
+        self.assertIn("lane === 'animSpeed'", self.app)
+
+    def test_the_format_still_means_what_it_meant(self) -> None:
+        """Nothing here rewrites a project or redefines one: both engines still divide the animation's
+        own length by the speed whenever no arrival is authored."""
+        self.assertIn("?? 0) / animSpeed(spec, i)", self.core)
+        self.assertIn("ENTRANCE_LENGTH.get(photo_anim(spec, i), 0.0) / anim_speed(spec, i)", self.py)
+        self.assertIn("const raw = i === undefined ? spec.animSpeed", self.core)
+        self.assertIn("if (land !== undefined && land > start) return Math.max(MIN_ENTRANCE_WINDOW, land - start)",
+                      self.core, "the preview stopped letting the arrival outrank the speed")
+        self.assertIn("return max(MIN_ENTRANCE_WINDOW, land - start)", self.py)
+
