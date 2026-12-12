@@ -1,5 +1,7 @@
 import { LayoutGrid, ListVideo } from 'lucide-react'
+import { useSyncExternalStore } from 'react'
 import type { ComponentType } from 'react'
+import { BUILD_STAMP, readBuildRevision, subscribeBuildRevision } from './buildStamp'
 
 /** Which collage editor is on screen. One word for each, because two popups that each describe the
  *  other in their own words is how a switch ends up labelled something nobody would click. */
@@ -70,5 +72,22 @@ export function CollageInterfaceAction({ current, onSwitch }: {
             title={`Close this editor and open the same collage in ${BLURB[other]}.${SHARED}`}>
       {ENTER_LONG[other]}
     </button>
+  )
+}
+
+/** The footer's identity line: `built 2026-12-12 16:40 · 114f4f3a2b9c`.
+ *
+ *  Both halves answer one question — *is what I am looking at what I think I am looking at* — and
+ *  they answer it differently, which is why both are here. The stamp is when the bundle in this tab
+ *  was compiled; the revision is what commit the backend beside it was built from. A container that
+ *  was published hours ago, a browser tab that survived a deploy, and an image that was never pulled
+ *  all produce the same "I cannot find the button" report, and these two strings tell them apart. */
+export function CollageBuildNote() {
+  const revision = useSyncExternalStore(subscribeBuildRevision, readBuildRevision, readBuildRevision)
+  return (
+    <span className="editor-build" title={`this bundle was built ${BUILD_STAMP}${revision
+      ? ` · the backend is running commit ${revision}` : ' · the backend has not reported its revision'}`}>
+      built {BUILD_STAMP}{revision ? ` · ${revision}` : ''}
+    </span>
   )
 }
