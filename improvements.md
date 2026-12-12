@@ -202,6 +202,21 @@ for both items first give options before changing code
     slice (motion path + Pulse, typing + loops); Split rise / Split from centre drawing every
     remaining letter in every event.
 
+2026-09-25 — Jitter text templates: advice (can we integrate the motion?) — landed 2026-12-12
+- check https://jitter.video/templates/text/ and advise if we can integrate the text motion
+  - **Advice:** docs/jitter-text-motion-advice.md — Jitter cannot be plugged in (no public API,
+    templates editable only in Jitter's editor, transparent exports need the Max/Ultra plan), so the
+    recommendation is to rebuild the motion *styles* natively: around 15 of ~70 templates are
+    combinations of what we already render. First batch proposed: Snap stretch, Mask slide-up reveal
+    (+ exit), Cascade by lines/words, Blur spin in, Motion-blur slide; second: Echo trail, Bouncy
+    words, Split-flap board, Marquee loop. Alternative recorded: an "overlay clip" layer that places a
+    transparent WebM/MOV exported from Jitter on a slide (exact look, baked-in text).
+  - **Landed from `arena/01a0d793-slideshow`.** That branch's two code changes are already in `main`
+    by better routes and were deliberately *not* ported: the legacy "Bouncy text" fields now map to a
+    `bouncy` layer in `src/textFx.ts` for every item (not only on reopen), and unticking "Same as A"
+    already sets Colour B to a copy of Colour A. Only the doc and this record are new.
+
+
 2026-09-18
 - scale preview picture in pre-view popup so that complete picture is shown. also account for orientation (portrait, landscape)
 - same for Edit picture text popup and New text frame popup. make sure that example reflects the final result (including text size, position, movement, and full picture)
