@@ -98,6 +98,24 @@ class HoldStaysInsideTheSlide(unittest.TestCase):
         self.assertEqual(base_duration(wide), base_duration(tight), "and a short hold does not extend it")
         self.assertEqual(collage_duration(wide), 8.58, "the slide is the last departure, which the stop sets")
 
+    def test_the_pile_stays_open_with_a_window_written_past_it(self) -> None:
+        """The half of the floor rule that is easy to get wrong. When a written stop holds the slide
+        open past last-landing-plus-hold, the photos that follow the schedule do **not** leave at
+        their own earlier time and sit there as background: `exit_start()` reads the same
+        `base_duration()` the stop decided, so they ride it and stay on screen too. Measured against
+        the un-authored pile, where the same accessor lands on last-landing-plus-hold."""
+        authored = normalize_collage({"collage": {
+            "photos": [{"path": "a", "until": 8}, {"path": "b"}, {"path": "c"}],
+            "layout": "grid", "animation": "drop", "exit": "none", "hold": 2}})
+        assert authored is not None
+        plain = _spec(hold=2)
+        self.assertGreater(base_duration(authored), base_duration(plain), "the written stop holds the slide open")
+        for i in (1, 2):
+            self.assertEqual(photo_window(authored, i)["gone"], base_duration(authored),
+                             f"photo {i} stays with the stop instead of leaving at its own schedule")
+        self.assertEqual(photo_window(plain, 1)["gone"], base_duration(plain),
+                         "and with nothing authored the end is last landing plus the hold")
+
     def test_a_photo_that_was_told_to_stop_is_cut_there_not_kept(self) -> None:
         """The one part of #97's behaviour this branch shares: `until` is an edge, so a photo pinned
         there is not composited after it, even with no exit picked to leave with."""

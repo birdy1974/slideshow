@@ -324,6 +324,22 @@ class PopupWiringTest(unittest.TestCase):
         self.assertRegex(self.core, r"Math\.round\(Math\.min\(600[^\n]*\) \* 1000\) / 1000")
         self.assertRegex(self.app, r"<CollageTimingLanes[\s\S]{0,400}onChange=\{\(i, lane, value\) => setPhotoLane")
 
+    def test_the_hold_control_says_which_number_is_in_charge(self) -> None:
+        """The hold is a floor under the schedule, not an addition to an authored edge — a rule with
+        two visible outcomes, and the person meets it as one number in the summary line. So the copy
+        has to be derived from the engine and to name the case it is describing: a remembered number
+        here would be a sentence that lies about somebody's film."""
+        self.assertIn("const pinnedEnd = photos.length ? Math.round(baseDuration(spec) * 100) / 100 : 0", self.app,
+                      "the slide's end comes from baseDuration(), the same accessor the render uses")
+        self.assertIn("const heldOpen = pinnedEnd > scheduleEnd", self.app,
+                      "and which of the two wins is computed, not assumed")
+        self.assertIn("title={holdHint}", self.app, "the stepper's tooltip changes with the answer")
+        self.assertIn("the hold is the floor under the schedule", self.app)
+        self.assertIn("an authored edge is an edge", self.app)
+        self.assertIn("${holdNote}", self.app, "the summary line interpolates the case, it does not hard-code one")
+        self.assertIn("const cutInside = photos.some((ph, i) => (ph.until ?? Infinity) < scheduleEnd", self.app,
+                      "a stop written inside the hold is the third case, and it is detected")
+
     def test_both_normalisers_round_and_validate_the_same_way(self) -> None:
         self.assertIn("Math.round(Math.max(0, Math.min(600, at)) * 1000) / 1000", self.core)
         self.assertIn("rawUntil <= at", self.core, "a stop that is not after its start is dropped in the editor too")

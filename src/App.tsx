@@ -17,7 +17,7 @@ import type { EtaSample, JobKind, RenderRate } from './renderEstimate'
 import type { MediaItem } from './mediaItem'
 import { animHasDirection, animLabelOf, animSpeed, ANIM_FAMILIES, COLLAGE_GEOM_CHOICES,
   COLLAGE_LOOK_ENTRANCE_CHOICES, collageAnimRows, collageShuffle, COLLAGE_EXIT_ROWS, animHintOf, exitChoice, entranceLength, COLLAGE_REVEAL_CHOICES, COLLAGE_REVEAL_GEOM, isCollageReveal, revealMaskStyle, MAX_COLLAGE_PHOTOS, MOTION_AMOUNT_MAX, MOTION_AMOUNT_MIN, MOTION_DURATION_MAX, MOTION_DURATION_MIN, MOVE_RANGE, TURN_RANGE, ZOOM_RANGE_MIN, ZOOM_RANGE_MAX, FOCUS_DEFAULT, COLLAGE_LOOK_ANIMS, COLLAGE_TARGET_MOTIONS, COLLAGE_SCALE_MOTIONS, COLLAGE_TEMPLATES, bgBlurCssPx, bgFitStyle, cameraState, collageDuration, collageTemplate, defaultDelay, arrangementSlots, exitSpeed, exitTotal, frameBorderFrac, frameClipPath, freeDragCenter, freeFromDisplayed, matFilterCss, matHeight, normalizeCollage, photoDelay, photoFrame, photoShape, photoSize, photoStart, photoState, photoAnim, photoAspect, photoLookAnim, photoLookState, photoMatHeight, photoMotion, photoMove, photoTilt, photoTurnTo, photoZoomTo, photoFocus, photoEnd, hasFocus, focusShift, pinAnchor, placements, pointerAngle, rotateDragTilt, rotateKnobLift, scaleAllPhotoSizes, selectionAfterMove, selectionAfterRemove, setPhotoRot, setPhotoSize, slideLocalBeats, type CollageAnim, type CollageAnimFamily, type CollageAnimation,
-  writePhotoWindow,
+  writePhotoWindow, baseDuration,
   captionFontFamily, captionLayout, COLLAGE_BG_FITS, lastPhotoGone, photoCaption, photoHidden, photoEdges, type CollageCaption, type CollageBgFit, type CollageExit, type CollageFrameShape, type CollageLookAnim, type CollageMotion, type CollagePhoto, type CollageShape, type CollageSpec, type CollageStickers } from './collageCore'
 import { MovieEditor, movieIsTrimmed, movieKeptLabel } from './MovieEditor'
 import { CollageEditorV2 } from './CollageEditorV2'
@@ -5388,6 +5388,24 @@ function CollageEditor({ item, isNew = false, stacked = false, livePatch, onSave
   const lastLanded = photos.length
     ? Math.max(...photos.map((_, i) => photoStart(spec, i, 0) + entranceLength(spec, i)))
     : 0
+  // Where the schedule *would* put the end of the slide, and where the row edges actually put it.
+  // `baseDuration` takes the larger of the two, which is the whole hold-as-floor rule: the hold is
+  // the least time the photos get on screen after the last arrival, and a stop somebody wrote into a
+  // row is the stop — the pile is then held open to it rather than stretched past it. The copy below
+  // has to say which of the two is in charge, because the number the person sees changes otherwise
+  // for a reason they cannot see. Mirrors `base_duration()` in `backend/app/collage.py`.
+  const scheduleEnd = Math.round((lastLanded + (spec.hold ?? 2)) * 100) / 100
+  const pinnedEnd = photos.length ? Math.round(baseDuration(spec) * 100) / 100 : 0
+  const heldOpen = pinnedEnd > scheduleEnd + 0.005
+  const cutInside = photos.some((ph, i) => (ph.until ?? Infinity) < scheduleEnd - 0.005 && !photoHidden(spec, i))
+  const holdHint = heldOpen
+    ? `The photos stay on screen for this long after the last one lands — at least. A time written into a row outranks it: the slide is held open to ${pinnedEnd.toFixed(2)}s by a window you set, and the photos that follow the schedule stay with it instead of leaving early.`
+    : `How long the photos stay on screen after the last one lands. A stop written into a row wins over this: it is an edge, not a floor.`
+  const holdNote = heldOpen
+    ? ` A window you wrote runs past the hold, so the slide ends at ${pinnedEnd.toFixed(2)}s instead of ${scheduleEnd.toFixed(2)}s, and the rest of the photos stay on screen with it — the hold is the floor under the schedule, never an addition to an edge you set.`
+    : cutInside
+      ? ` A window you wrote closes inside the hold, so that photo is cut there while the rest stay to ${total.toFixed(2)}s: an authored edge is an edge, and the hold does not stretch it back open.`
+      : ''
   const anyEntrance = photos.some((_, i) => photoAnim(spec, i) !== 'none')
   // The duration slider stops at the slide's own length: a motion that plays
   // longer than the photo is on screen is not something anybody can see. A
@@ -5936,7 +5954,7 @@ function CollageEditor({ item, isNew = false, stacked = false, livePatch, onSave
               <input className="collage-all-size-slider" type="range" min={50} max={300} step={1} value={averageSize} aria-label="Scale all photo sizes together" onChange={e => setAllSizes(Number(e.target.value) / 100)} />
               <b className="collage-all-size-value">{averageSize}%</b>
             </>}
-            <span title="How long the finished collage stays on screen after the last photo has landed">Hold after last</span>
+            <span title={holdHint}>Hold after last</span>
             <NumberStepper value={spec.hold ?? 2} min={0} max={60} step={0.5} ariaLabel="Hold after the last photo" onChange={v => setSpec({ hold: Math.max(0, v) })} />
             <span>sec</span>
             <span className="collage-timing-actions">
@@ -5959,7 +5977,7 @@ function CollageEditor({ item, isNew = false, stacked = false, livePatch, onSave
           {spec.randomSize && photos.length > 0 && <small>Random sizes are repeatable from the seed; use Shuffle to reroll. A row slider overrides random sizing for that photo only.</small>}
           <small>{!anyEntrance
             ? `All ${photos.length} photos appear immediately and the slide holds for ${spec.hold ?? 2}s. The size sliders work in every animation mode.`
-            : `The slide lasts exactly as long as the photos need: waits and entrances finish at ${lastLanded.toFixed(2)}s, plus the hold${exitTotal(spec) > 0 ? `, then the exit takes ${exitTotal(spec).toFixed(2)}s` : ''} — ${total}s in total. The storyline duration follows automatically. Bigger photos overlap their neighbours; smaller ones tuck in.`}</small></div>
+            : `The slide lasts exactly as long as the photos need: waits and entrances finish at ${lastLanded.toFixed(2)}s, plus the hold${exitTotal(spec) > 0 ? `, then the exit takes ${exitTotal(spec).toFixed(2)}s` : ''} — ${total}s in total.${holdNote} The storyline duration follows automatically. Bigger photos overlap their neighbours; smaller ones tuck in.`}</small></div>
         <div className={`collage-choices-group${closedSections['beat-sync'] ? ' closed' : ''}`}><CollageGroupHead id="beat-sync" open={!closedSections['beat-sync']} onToggle={toggleSection}>Beat sync</CollageGroupHead>
           <label className={`collage-check${anyEntrance ? '' : ' disabled'}`}>
             <input type="checkbox" checked={spec.beatSync === true} disabled={!anyEntrance} onChange={e => setSpec({ beatSync: e.target.checked })} />
