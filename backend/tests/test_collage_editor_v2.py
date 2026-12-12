@@ -122,5 +122,111 @@ class GhostClassTest(unittest.TestCase):
             self.assertIn(name, self.defined, f"{name} must exist: pickers rely on it to be a real overlay")
 
 
+class SharedLookFeelTest(unittest.TestCase):
+    """The second interface was written as a *separate product*: its own header, its own section
+    buttons, its own text-only layout picker, its own light palette — so every window and button in it
+    read differently from the rest of the application. These tests are the anti-drift fence for that.
+    They are source-level on purpose: what is being asserted is which components and classes the popup
+    reuses, and no renderer or type-checker looks at that."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.v2 = code_only(_read("src/CollageEditorV2.tsx"))
+        cls.app = code_only(_read("src/App.tsx"))
+        cls.css = _read("src/styles.css")
+
+    def test_the_window_is_the_apps_frame(self) -> None:
+        for hook in ('className="preview-top"', 'className="frame-editor-body"', 'className="frame-left"',
+                     'className="frame-canvas"', "<aside>", 'className="modal-foot"'):
+            self.assertIn(hook, self.v2, f"{hook} is how every other frame editor builds its window")
+        self.assertNotIn("modal-head", self.v2, ".modal-head belongs to the browser popups, not frame editors")
+
+    def test_the_preview_is_a_pane_and_not_the_whole_window(self) -> None:
+        """`aspect-ratio:16/9` + `max-height` is what makes the stage a pane *inside* the popup. The
+        first version sized nothing, so the stage filled its column and looked like a second window."""
+        self.assertRegex(self.css, r"\.frame-canvas\{[^}]*aspect-ratio:16/9")
+        self.assertRegex(self.css, r"\.frame-canvas\{[^}]*max-height:")
+        self.assertRegex(self.css, r"\.frame-editor-body\{[^}]*display:grid[^}]*grid-template-columns:")
+        self.assertRegex(self.css, r"\.frame-editor aside\{[^}]*overflow-y:auto")
+
+    def test_sections_are_the_shared_group_control(self) -> None:
+        self.assertIn("CollageGroupHead", self.v2)
+        self.assertIn("className={`collage-choices-group${open[id] ? '' : ' closed'}`}", self.v2)
+        for invented in ("cv2-head", "cv2-group", "cv2-body"):
+            self.assertNotIn(invented, self.v2, f"{invented} was this file's own section chrome")
+
+    def test_the_arrangement_picker_shows_the_example_pictures(self) -> None:
+        """The picker renders `CollageArrangementThumb` per layout *and* per template, grouped by
+        family — the shipped popup's markup. Listing `COLLAGE_LAYOUTS_ALL` as text buttons labels a
+        layout without ever showing one, which is the thing the person asks a picker to do."""
+        self.assertIn("import { CollageArrangementThumb } from './CollageArrangementThumb'", self.v2)
+        for hook in ('className="collage-arrangements"', 'className="collage-arrangement-family"',
+                     'className="collage-choices collage-arrangement-thumbs"', "ARRANGEMENT_FAMILIES.map",
+                     "COLLAGE_LAYOUTS.map", "COLLAGE_TEMPLATES.filter"):
+            self.assertIn(hook, self.v2, hook)
+        self.assertIn("<CollageArrangementThumb spec={spec} layout={l.id} photoCount={photos.length} />", self.v2)
+        self.assertIn('<CollageArrangementThumb spec={spec} layout="template" template={t} photoCount={photos.length} />', self.v2)
+
+    def test_switching_arrangement_keeps_the_engines_promises(self) -> None:
+        """`free` has to be seeded from what is on screen and `template` has to carry a template id —
+        both are in the shipped popup's `goLayout`, and a second editor that writes `{ layout: id }`
+        plainly loses them (free shows nothing, template falls back)."""
+        self.assertIn("freeFromDisplayed(from, 16 / 9, true)", self.v2)
+        self.assertIn("template: templateId || spec.template || 'quad'", self.v2)
+
+    def test_choice_rows_are_the_apps_choice_buttons(self) -> None:
+        self.assertGreaterEqual(self.v2.count('className="collage-choices"'), 4, "choice rows reuse the shared row")
+        self.assertNotIn("cv2-cards", self.v2)
+        self.assertIn("? 'active' : ''", self.v2, "the shared `active` state, not a bespoke `on`")
+        # …and not merely *present*: one bespoke state left in the file is one button that stops
+        # highlighting when the app's own rule asks for `.active`. (The strip's chips keep ` on`, which
+        # is a different selector — `.cv2-chip.on` — and the leading space tells them apart.)
+        self.assertNotIn("? 'on' : ''", self.v2, "a choice button still using this file's own state class")
+
+    def test_the_second_interface_does_not_bring_its_own_palette(self) -> None:
+        """The old block was a light island — `#fff`, `var(--line)` (#deddd7), `#e7e8e2` — inside a
+        frame that is `#1e211d`/`color:#fff`, which is exactly why its buttons looked foreign. Every
+        remaining rule of its own now has to speak the popup's dark tokens."""
+        # A light *surface* is the violation. `color:#fff` is not one: the app's own
+        # `.frame-editor aside textarea` sets `background:#20231f;color:#fff`, so white ink on the
+        # popup's dark control ground is the convention this block now follows.
+        light = ("background:#fff", "#fdfdfb", "#f7f8f4", "#f7f9f3", "#f4f5f0", "#f0f1ec", "#f6f6f2",
+                 "#f5f6f1", "var(--line)", "#e7e8e2", "#ebece6", "#dcddd7", "#dfe2d9", "#e9eae4",
+                 "#e6efd9", "#b9bfb0")
+        offenders = {}
+        for m in re.finditer(r"([^{}]*cv2[^{}]*)\{([^}]*)\}", self.css):
+            bad = [tok for tok in light if tok in m.group(2)]
+            if bad:
+                offenders[m.group(1).strip()[:52]] = bad
+        self.assertEqual(offenders, {}, f"light-theme leftovers in the second interface's CSS: {offenders}")
+        self.assertIn("#494e45", self.css.split(".cv2-chip{")[1][:200], "the popup's own border token")
+
+
+class DeadOwnRuleTest(unittest.TestCase):
+    """The other direction of the ghost-class rule: a class the stylesheet still styles but nothing
+    renders is a rule that will be read as live by the next person to edit this popup."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.code = code_only(_read("src/CollageEditorV2.tsx"))
+        cls.css = _read("src/styles.css")
+        cls.app = code_only(_read("src/App.tsx"))
+
+    def test_every_rule_of_its_own_styles_something_it_renders(self) -> None:
+        orphans = []
+        for m in re.finditer(r"([^{};]+)\{[^}]*\}", self.css):
+            for tok in set(re.findall(r"cv2-[a-z-]+", m.group(1))):
+                if tok not in self.code:
+                    orphans.append(f"{tok} (in `{m.group(1).strip()[:48]}`)")
+        self.assertEqual(sorted(set(orphans)), [], f"CSS rules for classes the editor no longer renders: {sorted(set(orphans))}")
+
+    def test_the_shared_classes_it_relies_on_are_still_the_apps(self) -> None:
+        for sel in (".collage-choices-group{", ".collage-group-head{", ".collage-arrangements{",
+                    ".frame-editor-body{", ".preview-top{", ".frame-canvas{"):
+            self.assertIn(sel, self.css, f"{sel} is the shared rule this popup depends on")
+        for name in ("export const COLLAGE_LAYOUTS", "export const ARRANGEMENT_FAMILIES", "export function CollageGroupHead"):
+            self.assertIn(name, self.app, f"{name} must stay exported for the second editor to reuse it")
+
+
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()

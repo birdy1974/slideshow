@@ -277,7 +277,10 @@ class MatchWiringTest(unittest.TestCase):
         # and the styles it needs are in the sheet the same turn, not "later"
         css = (REPO / "src" / "styles.css").read_text(encoding="utf-8")
         self.assertIn(".collage-match{", css)
-        self.assertIn(".collage-match.cv2{", css, "the light popup has no palette for the card")
+        # Once, and the same way in both popups. The card used to need a per-popup palette because the
+        # V2 pane was a light island in a dark window; now it sits in the app's own chrome, so any
+        # popup-keyed override here would mean the two editors had drifted apart again.
+        self.assertNotIn(".collage-match.", css, "the Match card grew a per-popup variant")
 
     def test_the_card_answers_hooks_before_it_bails(self) -> None:
         # The card has nothing to offer for a one-photo pile, and it says so by returning null —

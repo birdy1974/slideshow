@@ -14,7 +14,8 @@
 // is what makes the bar's right edge the truth about where the MP4 ends.
 import { useMemo, useRef, useState } from 'react'
 import { ChevronDown, Dice1, Dices, Eye, EyeOff, Frame, ImageIcon, Lock, Pencil, RotateCcw, Trash2, Unlock } from 'lucide-react'
-import { CollageSlideStage } from './App'
+import { CollageSlideStage, CollageGroupHead, ARRANGEMENT_FAMILIES, COLLAGE_LAYOUTS } from './App'
+import { CollageArrangementThumb } from './CollageArrangementThumb'
 import { FontPicker } from './FontPicker'
 import { CollageTimingBars } from './CollageTimingBars'
 import { PopupBackdrop } from './layers'
@@ -26,6 +27,7 @@ import type { CollageAnimation, CollageBgFit, CollageCaption, CollageCaptionFull
 import {
   ANIM_FAMILIES, COLLAGE_ANIM_IDS_ALL, COLLAGE_BG_FITS, COLLAGE_EXIT_ROWS, COLLAGE_FRAME_SHAPES,
   CAPTION_DEFAULTS, captionFontFamily, COLLAGE_LAYOUTS_ALL, COLLAGE_SHAPES, MAX_COLLAGE_PHOTOS, animLabelOf, animSpeed, arrangementSlots,
+  COLLAGE_TEMPLATES, freeFromDisplayed,
   baseDuration, collageDuration, collageShuffle, defaultDelay, entranceLength, exitChoice,
   exitFlyLength, exitSpeed, hash01, photoAnim, photoDelay, photoFrame, photoHidden,
   cleanCaption, photoCaption, photoLand, photoLeave, photoLocked, photoMirror, photoOpacity, photoSwitchState, photoTilt,
@@ -157,6 +159,20 @@ export function CollageEditorV2({
   // written past the end of the slide has to stay on screen to be editable.
   const total = Math.max(baseDuration(spec) + exitFlyLength(spec), collageDuration(spec), Number(item.duration) || 0)
 
+  /** The same arrangement switch the shipped popup makes — including the part that is easy to
+   *  forget when a second editor is written from scratch: `free` must be seeded from what is on screen
+   *  (`freeFromDisplayed`), and picking `template` must keep a template id, or the render falls back and
+   *  the slide changes under the person who only clicked a button. */
+  const goLayout = (id: CollageSpec['layout'], templateId?: string) => {
+    if (id === 'free') {
+      const from = spec.layout === 'free' ? { ...spec, layout: 'stack' as const } : spec
+      setSpec({ layout: 'free', photos: freeFromDisplayed(from, 16 / 9, true) })
+      return
+    }
+    if (id === 'template') setSpec({ layout: 'template', template: templateId || spec.template || 'quad' })
+    else setSpec({ layout: id })
+  }
+
   const reorder = (from: number, to: number) => {
     if (from === to) return
     const order = shown.filter(i => i !== from)
@@ -189,13 +205,18 @@ export function CollageEditorV2({
     })
   }
 
+  const toggleSection = (id: string) => setOpen(o => ({ ...o, [id]: !o[id] }))
+  /** A section is the popup's own group control, not a second invention of it: `CollageGroupHead`
+   *  renders `.collage-group-head` with the app's `field-label` + `group-note` and the same chevron,
+   *  and `collage-choices-group` carries the closed state — so collapsing, the keyboard path and the
+   *  look are shared with every other group in the application. (This used to be a bespoke
+   *  `<button className="cv2-head">` with its own open/closed classes, which is why these headings read
+   *  as a different product.) */
   const Section = ({ id, title, hint, children }: { id: string, title: string, hint?: string, children: React.ReactNode }) => (
-    <section className={`cv2-group${open[id] ? ' open' : ''}`}>
-      <button type="button" className="cv2-head" onClick={() => setOpen(o => ({ ...o, [id]: !o[id] }))} aria-expanded={!!open[id]}>
-        <span>{title}</span>{hint && <small>{hint}</small>}<ChevronDown size={13}/>
-      </button>
-      {open[id] && <div className="cv2-body">{children}</div>}
-    </section>
+    <div className={`collage-choices-group${open[id] ? '' : ' closed'}`}>
+      <CollageGroupHead id={id} open={!!open[id]} onToggle={toggleSection} note={hint}>{title}</CollageGroupHead>
+      {open[id] && children}
+    </div>
   )
 
   const defFrame = photoFrame(spec, null)
@@ -214,21 +235,31 @@ export function CollageEditorV2({
     <PopupBackdrop className={`dark-backdrop${stacked ? ' stacked' : ''}`} onDismiss={onClose} ariaLabel="Photo collage">
       <div className="frame-editor collage-editor collage-v2" role="dialog" aria-modal="true" aria-label="Photo collage"
            onMouseDown={event => event.stopPropagation()}>
-        <header className="modal-head">
+        {/* `.preview-top`, the header every frame editor in the app has — a bold title with an
+            uppercase status line and the actions on the right. The old markup used `.modal-head` with an
+            `<h2>`, which belongs to the *browser* popups, so this window read as a different kind of
+            thing from the popup it replaces. */}
+        <div className="preview-top">
           <div>
-            <h2>{isNew ? 'New photo collage' : 'Photo collage'}</h2>
-            <small>{photos.length} photo{photos.length === 1 ? '' : 's'} · {total.toFixed(2)}s · {rate} fps · {selected.length > 1 ? `${selected.length} selected` : lead !== null ? `photo ${lead + 1}` : 'nothing selected'}</small>
+            <strong>{isNew ? 'New photo collage' : 'Photo collage'}</strong>
+            <span>{photos.length} PHOTO{photos.length === 1 ? '' : 'S'} · {total.toFixed(2)}S · {rate} FPS · {selected.length > 1 ? `${selected.length} SELECTED` : lead !== null ? `PHOTO ${lead + 1}` : 'NOTHING SELECTED'}</span>
           </div>
           <div className="frame-head-actions">
             {onSwitchEditor && <button type="button" className="btn ghost small" title="Close this one and open the collage editor the app has always had" onClick={onSwitchEditor}>Original editor</button>}
             <button type="button" className="btn ghost small" onClick={onClose}>Cancel</button>
             <button type="button" className="btn dark small" onClick={onSave}>{isNew ? 'Add slide' : 'Apply'}</button>
           </div>
-        </header>
+        </div>
 
-        <div className="cv2-cols">
+        {/* The body is the shared two-column frame: `.frame-editor-body` (grid) → `.frame-left` holding
+            the preview inside a `.frame-canvas` pane, then `<aside>` for the settings. That
+            `aspect-ratio:16/9;max-height:280px` on `.frame-canvas` is the whole reason the preview read
+            as full screen: `cv2-stage` sized nothing, so the stage filled its column and looked like a
+            second window instead of a pane inside this one. */}
+        <div className="frame-editor-body">
           {/* ------------------------------------------------------------ 1 · the picture */}
-          <div className="cv2-stage">
+          <div className="frame-left">
+            <div className="frame-canvas" style={{ background: item.frameBackground }}>
             <CollageSlideStage item={{ ...item, duration: total }} playing showPlaybackControls onSplit={onSplit}
                              onFocusTarget={(index, fx, fy) => {
                                setField(index, 'fx', Math.round(fx) === 50 ? undefined : Math.round(fx))
@@ -238,6 +269,7 @@ export function CollageEditorV2({
                                onSelectPhoto={(i, additive) => setSelected(nextSelection(selected, i, additive ? 'toggle' : 'single', photos.length))}
                                onMovePhoto={(i, cx, cy) => { setField(i, 'cx', Math.round(cx * 10) / 10); setField(i, 'cy', Math.round(cy * 10) / 10) }}
                                onRotatePhoto={(i, degrees) => setField(i, 'rot', degrees)}/>
+            </div>
             {/* ------------------------------------------- 2 · the photos, in arrival order */}
             <div className="cv2-strip">
               {shown.map(i => {
@@ -276,7 +308,7 @@ export function CollageEditorV2({
           </div>
 
           {/* ------------------------------------------------- 4 · the picked photo */}
-          <div className="cv2-panel">
+          <aside>
             {!focus && <p className="cv2-empty">Pick a photo above — its size, tilt, entrances, frame and extras come here, and every timing handle below acts on the photos you have selected.</p>}
             {focus && lead !== null && <>
               <Section id="photo" title={`Photo ${lead + 1}`} hint="size · tilt · entrances · frame">
@@ -471,12 +503,12 @@ export function CollageEditorV2({
                           <input type="color" value={cap.color ?? CAPTION_DEFAULTS.color}
                                  onChange={event => setCaption(lead, { color: event.target.value })}/></label>
                         <span className="cv2-lab">Style</span>
-                        <div className="cv2-cards">{(['plain', 'outline', 'band'] as const).map(style => (
-                          <button type="button" key={style} className={(cap.style ?? 'plain') === style ? 'on' : ''}
+                        <div className="collage-choices">{(['plain', 'outline', 'band'] as const).map(style => (
+                          <button type="button" key={style} className={(cap.style ?? 'plain') === style ? 'active' : ''}
                                   onClick={() => setCaption(lead, { style })}>{style}</button>))}</div>
                         <span className="cv2-lab">Align</span>
-                        <div className="cv2-cards">{(['left', 'center', 'right'] as const).map(align => (
-                          <button type="button" key={align} className={(cap.align ?? 'center') === align ? 'on' : ''}
+                        <div className="collage-choices">{(['left', 'center', 'right'] as const).map(align => (
+                          <button type="button" key={align} className={(cap.align ?? 'center') === align ? 'active' : ''}
                                   onClick={() => setCaption(lead, { align })}>{align}</button>))}</div>
                         {/* The app's own font picker: 88 bundled families, each drawn in its
                             own face, searchable and grouped. A text box could not show what a
@@ -530,7 +562,7 @@ export function CollageEditorV2({
 
                 {/* A4 — Match: one photo's authored decisions onto the others, and the slide's
                     transition off the slide before it. The card is shared with the old popup. */}
-                <CollageMatchPanel className="cv2" spec={spec} lead={lead} selected={selected} resolveSpec={specNow}
+                <CollageMatchPanel spec={spec} lead={lead} selected={selected} resolveSpec={specNow}
                                    onWrite={matched => setSpec({ photos: matched })}
                                    getPreviousItem={getPreviousItem} onPatch={change => livePatch(change)} />
                 <div className="cv2-actions">
@@ -545,10 +577,28 @@ export function CollageEditorV2({
 
             {/* ------------------------------------------------ A1–A4 · the whole collage */}
             <Section id="arrangement" title="Arrangement" hint={`${arrangementSlots(spec).length} slots`}>
-              <div className="cv2-cards">
-                {COLLAGE_LAYOUTS_ALL.map(id => (
-                  <button type="button" key={id} className={spec.layout === id ? 'on' : ''} onClick={() => setSpec({ layout: id })}>{id}</button>
-                ))}
+              {/* The arrangement picker is the app's: one block per family, each a labelled row of
+                  thumbnail buttons drawn by `CollageArrangementThumb` from the *live* spec, so what you
+                  click shows the arrangement your own photos would take. The previous version listed the
+                  layout ids as text buttons — which is not a preview of anything, and looked like no
+                  other control in the application. */}
+              <div className="collage-arrangements">
+                {ARRANGEMENT_FAMILIES.map(family => <div key={family.id} className="collage-arrangement-family">
+                  <em>{family.label} <span>— {family.note}</span></em>
+                  <div className="collage-choices collage-arrangement-thumbs">
+                    {family.id === 'generated'
+                      ? COLLAGE_LAYOUTS.map(l =>
+                        <button key={l.id} type="button" className={spec.layout === l.id ? 'active' : ''} title={`${l.label} — ${l.hint}`} aria-pressed={spec.layout === l.id} onClick={() => goLayout(l.id)}>
+                          <CollageArrangementThumb spec={spec} layout={l.id} photoCount={photos.length} />
+                          <span>{l.label}</span>
+                        </button>)
+                      : COLLAGE_TEMPLATES.filter(t => t.family === family.id).map(t =>
+                        <button key={t.id} type="button" className={spec.layout === 'template' && spec.template === t.id ? 'active' : ''} title={`${t.label} — ${t.hint}`} aria-pressed={spec.layout === 'template' && spec.template === t.id} onClick={() => goLayout('template', t.id)}>
+                          <CollageArrangementThumb spec={spec} layout="template" template={t} photoCount={photos.length} />
+                          <span>{t.label}</span>
+                        </button>)}
+                  </div>
+                </div>)}
               </div>
               <div className="cv2-row">
                 <span className="cv2-lab">Shape</span>
@@ -572,8 +622,8 @@ export function CollageEditorV2({
                   <label title="Soften the background so the photos stand out"><span>Blur</span>
                     <input type="range" min={0} max={100} step={1} value={Math.round(Math.max(0, Math.min(1, spec.backgroundBlur ?? 0)) * 100)}
                            onChange={event => setSpec({ backgroundBlur: Number(event.target.value) / 100 })}/><b>{Math.round(Math.max(0, Math.min(1, spec.backgroundBlur ?? 0)) * 100)}%</b></label>
-                  <div className="cv2-cards">{COLLAGE_BG_FITS.map(f => (
-                    <button type="button" key={f.id} className={(spec.backgroundFit ?? 'fill') === f.id ? 'on' : ''} title={f.hint} onClick={() => setSpec({ backgroundFit: f.id })}>{f.label}</button>
+                  <div className="collage-choices">{COLLAGE_BG_FITS.map(f => (
+                    <button type="button" key={f.id} className={(spec.backgroundFit ?? 'fill') === f.id ? 'active' : ''} title={f.hint} onClick={() => setSpec({ backgroundFit: f.id })}>{f.label}</button>
                   ))}</div>
                   <div className="cv2-actions">
                     <button type="button" className="btn ghost small" onClick={onPickBackground}>Replace…</button>
@@ -600,7 +650,7 @@ export function CollageEditorV2({
 
             <Section id="batch" title="Apply to all · Randomise">
               <div className="cv2-lab">Copy the picked photo to every photo</div>
-              <div className="cv2-cards">
+              <div className="collage-choices">
                 {(['size', 'rot', 'shape', 'anim', 'exit', 'delay', 'opacity'] as (keyof CollagePhoto)[]).map(key => (
                   <button type="button" key={key} disabled={lead === null} onClick={() => applyToAll(key)}
                           title={lead === null ? 'Pick a photo first' : `Every photo gets photo ${lead + 1}'s ${key}`}>{key}</button>
@@ -608,8 +658,8 @@ export function CollageEditorV2({
                 <button type="button" disabled={lead === null} onClick={() => applyToAll('frame')}>frame</button>
               </div>
               <div className="cv2-lab">A different value per photo</div>
-              <div className="cv2-cards">
-                <button type="button" className={spec.randomSize === true ? 'on' : ''}
+              <div className="collage-choices">
+                <button type="button" className={spec.randomSize === true ? 'active' : ''}
                         title="Let the render pick each mat's size from the seed, between the two numbers under this row — and drop any size a photo already has, which would overrule it"
                         onClick={() => setSpec(spec.randomSize === true
                           ? { randomSize: undefined }
@@ -634,7 +684,7 @@ export function CollageEditorV2({
                 <span className="cv2-note">The range the render and the preview both pick from — `photoSize()` derives it from the seed, so the same project replays the same sizes. A photo given an explicit size above keeps it.</span>
               </div>
             </Section>
-          </div>
+          </aside>
         </div>
         <div className="modal-foot">
           <span>{photos.length} of {MAX_COLLAGE_PHOTOS} photos · seed {spec.seed} · {total.toFixed(2)}s · snapped to 1/{rate}s</span>
