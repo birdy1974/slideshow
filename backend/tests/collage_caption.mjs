@@ -25,11 +25,16 @@ for (const c of cases) {
     photos: (spec.photos ?? []).length,
     caption: cap ?? null,
     layout: layout ? {
-      size: layout.size, y: layout.y, pad: layout.pad, align: layout.align,
+      size: layout.size, y: layout.y, pad: layout.pad, align: layout.align, place: layout.place,
       // the same three x expressions caption_filter() writes into drawtext
       x: layout.align === 'left' ? String(layout.pad)
         : layout.align === 'right' ? `w-text_w-${layout.pad}` : '(w-text_w)/2',
     } : null,
+    // every place, on the same mat, so the twin can check the three branches of one function
+    places: cap ? ['top', 'center', 'bottom'].map((place) => {
+      const one = core.captionLayout({ ...cap, place }, c.matW, c.matH, c.photoH, c.border, c.bottom)
+      return { place, y: one.y, size: one.size }
+    }) : null,
     switches: {
       depth: core.photoDepth(spec, i), kenBurns: core.photoKenBurns(spec, i), sway: core.photoSway(spec, i),
       ownDepth: core.photoSwitchState(spec, i, 'depth') ?? null,

@@ -9,6 +9,11 @@
 // is drawn from them rather than from anything it remembers, and a row can only ever show
 // what the MP4 will do.
 //
+// There is deliberately no colour key under these rows: the popup's settings column is the
+// scarce space, and the four words above the ruler (appears · arrived · leaves · gone) name the
+// only parts of a row a person is asked to touch. What the hatching and the amber tail mean is
+// in each element's own `title`.
+//
 // The one rule that makes this safe to put next to a working editor: a row nobody touches
 // writes nothing. The first drag *freezes* that photo — all four boundaries are written as
 // absolute seconds, because a bar whose left edge is authored but whose arrival still
@@ -315,37 +320,6 @@ export function CollageTimingBars({ spec, duration, selected, onSelected, onChan
           ))}
         </span>
       </div>
-      {/* What the bar is painted from. Every swatch below is the same element the rows use, so
-          the key cannot drift from the picture: `.collage-bar-block` is the green span, the
-          `.collage-bar-zone` children are the arrival and the departure, `.collage-bar-ghost` is
-          the outline of a schedule nobody pinned, and `.collage-bar-handle` is the tail of the
-          outgoing transition. The four words above name the four lines you can drag. */}
-      <div className="collage-bar-legend" role="presentation">
-        <span className="collage-bar-legend-item">
-          <span className="collage-bar-legend-chip"><i className="collage-bar-block"><b className="collage-bar-zone arrive" style={{ width: '58%' }}/></i></span>
-          <b>arriving</b><small>from <em>appears</em> to <em>arrived</em> — the entrance, and how long it takes</small>
-        </span>
-        <span className="collage-bar-legend-item">
-          <span className="collage-bar-legend-chip"><i className="collage-bar-block"/></span>
-          <b>on screen</b><small>the hold between the two moves; double-click the row to hand it back to the schedule</small>
-        </span>
-        <span className="collage-bar-legend-item">
-          <span className="collage-bar-legend-chip"><i className="collage-bar-block"><b className="collage-bar-zone depart" style={{ width: '42%' }}/></i></span>
-          <b>leaving</b><small>from <em>leaves</em> to <em>gone</em> — the exit, at the exit speed you chose</small>
-        </span>
-        <span className="collage-bar-legend-item">
-          <span className="collage-bar-legend-chip"><i className="collage-bar-zone rest" style={{ position: 'absolute', inset: 0 }}/></span>
-          <b>waiting</b><small>seconds inside the motion window when nothing moves — the stagger before it starts, the tail after</small>
-        </span>
-        <span className="collage-bar-legend-item">
-          <span className="collage-bar-legend-chip"><i className="collage-bar-ghost" style={{ position: 'absolute', inset: 0 }}/></span>
-          <b>suggested</b><small>where the schedule would put a pinned photo, so you can see what you overrode</small>
-        </span>
-        <span className="collage-bar-legend-item">
-          <span className="collage-bar-legend-chip"><i className="collage-bar-handle" style={{ position: 'absolute', inset: 0 }}/></span>
-          <b>outgoing transition</b><small>the seconds after the last photo is gone, spent dissolving into the next slide</small>
-        </span>
-      </div>
       {rows.map(i => {
         const photo = photos[i]
         if (!photo) return null
@@ -370,7 +344,10 @@ export function CollageTimingBars({ spec, duration, selected, onSelected, onChan
                      title={on ? `Photo ${i + 1} is in the selection (${selected.length} photo${selected.length > 1 ? 's' : ''})` : 'Check to edit this photo together with the others'}/>
               <i onClick={() => onSelected(nextSelection(selected, i, 'single', photos.length))}
                  title="Click to select only this photo · Ctrl/⌘ adds it · Shift extends">{i + 1}</i>
-              <span className="collage-bar-name">{photo.name || photo.path.split('/').pop() || 'photo'}</span>
+              {/* The file the person picked, not a number: with a dozen similar photos the name is
+                  the only thing that says which row is which. Truncated by design — the `title` is
+                  the whole name, and the row's own tooltip explains the timings. */}
+              <span className="collage-bar-name" title={photo.name || photo.path}>{photo.name || photo.path.split('/').pop() || 'photo'}</span>
             </span>
             <div className="collage-bar-track" onPointerDown={clickTrack(i)}>
               {tailSec > 0 && <u className="collage-bar-handle" style={{ left: percent(hold), width: `${((span - hold) / span) * 100}%` }}/>}

@@ -1702,23 +1702,18 @@ main{max-width:1680px;margin:auto;padding:34px 36px 70px}.project-heading{displa
 .collage-bar-row.active{background:#272c20}
 .collage-bar-row.lead{outline:1px solid #a3cd63;outline-offset:-1px}
 .collage-bar-row.pinned{box-shadow:inset 2px 0 0 #d9b35d}
-/* The key under the bars. Six swatches, each built from the element it explains (`.collage-bar-block`,
-   `.collage-bar-zone`, `.collage-bar-ghost`, `.collage-bar-handle`), so the legend cannot describe a
-   picture the rows have stopped painting. */
-.collage-bar-legend{display:flex;flex-wrap:wrap;align-items:flex-start;gap:4px 14px;min-width:0;font-size:8px;color:#b8bcb2;margin:7px 0 2px;padding:8px 10px 9px;background:#1e211b;border:1px solid #2c3028;border-radius:6px}
-.collage-bar-legend-item{display:flex;align-items:center;gap:6px;min-width:0}
-.collage-bar-legend-chip{position:relative;width:34px;height:14px;flex:0 0 auto;border-radius:4px;background:repeating-linear-gradient(90deg,#23261f,#23261f 1px,#282c23 1px,#282c23 3px)}
-.collage-bar-legend-chip .collage-bar-block{position:absolute;top:2px;bottom:2px;left:0;right:0;cursor:default}
-.collage-bar-legend-chip .collage-bar-zone{top:0;bottom:0}
-.collage-bar-legend-item b{font:800 8px Manrope;letter-spacing:.4px;color:#c9ccc3;white-space:nowrap}
-.collage-bar-legend-item small{font:400 8px Manrope;line-height:1.35;color:#7f857a}
-.collage-bar-legend-item small em{font-style:normal;color:#a4a99e}
 .collage-bar-key input[type=checkbox]{flex:0 0 auto;width:11px;height:11px;margin:0;padding:0;cursor:pointer;accent-color:#a3cd63;background:#23261f}
 .collage-bar-key i{flex:0 0 auto;width:14px;height:14px;border-radius:3px;background:#3a4035;color:#dfe2da;font:800 8px Manrope;display:grid;place-items:center;font-style:normal;cursor:pointer}
 .collage-bar-key i:hover{outline:1px solid #a3cd63;outline-offset:1px}
 .collage-bar-row.pinned .collage-bar-key i{background:#d9b35d;color:#231c07}
 .collage-bar-all em{font-style:normal}
-.collage-bar-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* The photo's name beside its bar. This is the one piece of prose in the timing block, and at
+   8px in the body face it read as part of the ruling lines: Manrope 600 at 9px, one step brighter
+   than the boundary labels, brightening again on the row that is checked. `flex:1 1 auto` and
+   `min-width:0` are what let it ellipsis instead of pushing the track out of the row. */
+.collage-bar-name{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:600 9px Manrope;letter-spacing:.05px;color:#c3c7bd}
+.collage-bar-row.active .collage-bar-name{color:#eef2e6}
+.collage-bar-row:hover .collage-bar-name{color:#dfe3d8}
 .collage-bar-row .collage-bar-track{background:repeating-linear-gradient(90deg,#23261f,#23261f 1px,#282c23 1px,#282c23 3px);border-radius:4px}
 .collage-bar-block{position:absolute;top:3px;bottom:3px;min-width:8px;border-radius:4px;background:#55643f;border:1px solid #7fa04a;cursor:grab;touch-action:none;box-shadow:0 1px 0 #0006}
 .collage-bar-row.pinned .collage-bar-block{background:#78a13e;border-color:#a3cd63}
@@ -2431,13 +2426,6 @@ html.modal-open,html.modal-open body{overflow:hidden}
    this only sizes the chip into the panel's 9px label grid. */
 .cv2-cap-font{display:flex;align-items:center;gap:6px;flex:1;min-width:0}
 
-/* The caption panel's live card. It is a mat: paper, a picture, and the band under it where the
-   line sits. `.collage-caption` is positioned by `captionBox()` — the same call the stage makes —
-   so the card is not an impression of the caption, it is the caption's own box at a smaller scale. */
-.cv2-cap-live{display:flex;flex-direction:column;gap:5px;margin:2px 0 8px}
-.cv2-cap-mat{position:relative;flex:0 0 auto;max-width:100%;background:#f6f4ef;border-radius:4px;box-shadow:0 6px 16px #0008,0 0 0 1px #3a3e36}
-.cv2-cap-mat img{position:absolute;object-fit:cover;min-width:0;background:#2a2e27}
-.cv2-fixed{font:700 8px Manrope;color:#7f857a;white-space:nowrap}
 .cv2-colour{display:flex;flex-direction:column;gap:5px;padding:2px 0 6px}
 .cv2-colour .swatch-row{flex-wrap:wrap;gap:4px}
 .cv2-colour .swatch{width:20px;height:20px}

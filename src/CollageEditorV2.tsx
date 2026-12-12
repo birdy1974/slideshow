@@ -26,23 +26,22 @@ import {
 } from './App'
 import { CollageArrangementThumb } from './CollageArrangementThumb'
 import { FontPicker } from './FontPicker'
-import { fontStack } from './fonts'
 import { CollageTimingBars } from './CollageTimingBars'
 import { PopupBackdrop } from './layers'
 import { CollageMatchPanel } from './CollageMatchPanel'
 import type { BarLane } from './CollageTimingBars'
-import { LANE_FPS, beginWrite, nextSelection, recordWrite } from './CollageLaneMath'
+import { LANE_FPS, beginWrite, fieldEditable, nextSelection, recordWrite } from './CollageLaneMath'
 import type { BurstSlot } from './CollageLaneMath'
 import type { CollageAnimation, CollageBgFit, CollageCaption, CollageCaptionFull, CollageExit, CollageExitChoice, CollageFrame, CollageFrameShape, CollageLookAnim, CollageMotion, CollagePhoto, CollageSpec, CollageStickers } from './collageCore'
 import type { MotionClock } from './textMotionScene'
 import {
   ANIM_FAMILIES, COLLAGE_BG_FITS, COLLAGE_EXIT_ROWS, COLLAGE_FRAME_SHAPES,
-  CAPTION_DEFAULTS, CAPTION_SIZE_MAX, CAPTION_SIZE_MIN, captionBox, captionClasses, captionFontFamily, captionLayout, COLLAGE_LAYOUTS_ALL, MAX_COLLAGE_PHOTOS, animHasDirection, animLabelOf, animSpeed, arrangementSlots,
+  CAPTION_DEFAULTS, CAPTION_PLACES, CAPTION_SIZE_MAX, CAPTION_SIZE_MIN, captionFontFamily, COLLAGE_LAYOUTS_ALL, MAX_COLLAGE_PHOTOS, animHasDirection, animLabelOf, animSpeed, arrangementSlots,
   collageTemplate, COLLAGE_TARGET_MOTIONS, COLLAGE_TEMPLATES, exitTotal, freeFromDisplayed,
   MOTION_AMOUNT_MAX, MOTION_AMOUNT_MIN, MOTION_DURATION_MAX, MOVE_RANGE, TURN_RANGE, photoLookAnim, photoMotion, photoSize, photoTurnTo, scaleAllPhotoSizes,
   baseDuration, collageDuration, collageShuffle, defaultDelay, entranceLength, exitChoice,
   exitFlyLength, exitSpeed, hash01, photoAnim, photoDelay, photoFrame, photoHidden,
-  cleanCaption, photoCaption, photoLand, photoLeave, photoLocked, photoMirror, photoOpacity, photoSwitchState, photoTilt,
+  cleanCaption, cleanCaptionStyle, photoCaption, photoLand, photoLeave, photoLocked, photoMirror, photoOpacity, photoSwitchState, photoTilt,
   photoUntil, photoEdges, photoCurve, moveSpan, entranceClock,
   photoZoomTo, photoFocus, hasFocus, photoEnd, END_RANGE, END_ZOOM_MIN, END_ZOOM_MAX, END_ROT_MAX,
   ZOOM_RANGE_MIN, ZOOM_RANGE_MAX,
@@ -111,6 +110,18 @@ function Section({ id, title, hint, open, onToggle, children }: {
 
 /** What each caption look actually does, in the words the render honours: `outline` is the
  *  white halo drawtext fakes with four offset copies, `band` is `box=1:boxborderw=`. */
+/** The three places a caption line can take, in the order the panel offers them: the band the mat
+ *  was designed for first, then the two that put the line on the picture. Same values as
+ *  `CAPTION_PLACES` in `collageCore.ts` — the order is a UI choice, the vocabulary is not. */
+const CAPTION_PLACES_UI: Array<[typeof CAPTION_PLACES[number], string, string]> = [
+  ['top', 'top', 'across the top of the picture — the line stays clear of the face'],
+  ['center', 'center', 'across the middle of the picture'],
+  // `bottom` is the label the model uses and the one the chips need to be reversible with, so the
+  // hint says what it actually is: the band under the picture, which is what a polaroid caption
+  // always was and what every project made before this option had.
+  ['bottom', 'bottom', 'in the band under the picture — what a polaroid caption has always been, and the default'],
+]
+
 const CAPTION_STYLE_NOTE: Record<'plain' | 'outline' | 'band', string> = {
   plain: 'the colour you picked, straight on the photo',
   outline: 'a white halo behind every letter, for busy pictures',
@@ -155,13 +166,20 @@ export function CollageEditorV2({
     livePatch({ collage: written.spec })
   }
   /** One photo's field, written to every checked photo — except a locked one, which is the
-   *  whole point of the lock. `undefined` removes the field, so the photo inherits again. */
+   *  whole point of the lock. `undefined` removes the field, so the photo inherits again.
+   *
+   *  Whether a write survives the lock is `fieldEditable()`'s answer, not this function's: the rule
+   *  lives there (with its own driver cases) so the two writers here cannot drift, and so the
+   *  exemption the lock depends on — the `locked` key always gets through, or the button that locked
+   *  a photo is the only way out and there is no way out — is tested as a value rather than as prose.
+   */
   const setField = (index: number, key: keyof CollagePhoto, value: unknown) => {
     const targets = selected.includes(index) && selected.length > 1 ? selected : [index]
     const list = photosNow()
+    const group = targets.length > 1
     setSpec({
       photos: list.map((p, i) => {
-        if (!targets.includes(i) || photoLocked({ photos: list } as CollageSpec, i)) return p
+        if (!targets.includes(i) || !fieldEditable({ locked: photoLocked({ photos: list } as CollageSpec, i), group, key })) return p
         const next: CollagePhoto = { ...p }
         if (value === undefined || value === '' || value === false) delete next[key]
         else (next as unknown as Record<string, unknown>)[key] = value
@@ -175,9 +193,10 @@ export function CollageEditorV2({
   const setSwitch = (index: number, key: 'depth' | 'kenBurns' | 'sway', value: boolean | undefined) => {
     const list = photosNow()
     const targets = selected.includes(index) && selected.length > 1 ? selected : [index]
+    const group = targets.length > 1
     setSpec({
       photos: list.map((p, i) => {
-        if (!targets.includes(i) || photoLocked({ photos: list } as CollageSpec, i)) return p
+        if (!targets.includes(i) || !fieldEditable({ locked: photoLocked({ photos: list } as CollageSpec, i), group, key })) return p
         const next: CollagePhoto = { ...p }
         if (value === undefined) delete next[key]
         else (next as unknown as Record<string, unknown>)[key] = value
@@ -647,10 +666,13 @@ export function CollageEditorV2({
                 </div>
 
                 {/* the caption line that rides this photo */}
-                {/* The whole caption surface, in the panel: the line, a card that shows it on the
-                    photo as it will render, and every field the model has. All of them write the
-                    same `CollageSpec` the old popup writes, so nothing here is decorative — closing
-                    the window, saving the project and rendering the MP4 see the same object. */}
+                {/* The whole caption surface, in the panel: the line and every field the model
+                    has. No example card — the preview above the panel already *is* the photo, and
+                    the settings column is the scarce space here. Everything writes the same
+                    `CollageSpec` the popup has always written, so nothing here is decorative:
+                    closing the window, saving the project and rendering the MP4 see one object,
+                    and the line is placed by `captionLayout()`/`captionBox()` in `collageCore.ts`,
+                    the same calls `CollageSlideStage` makes. */}
                 <div className="cv2-caption">
                   <label className="cv2-cap-text"><span>Caption</span>
                     <textarea rows={2} maxLength={140} placeholder="one line on this photo — it arrives, tilts, dims and leaves with it"
@@ -658,23 +680,7 @@ export function CollageEditorV2({
                            onChange={event => setCaptionText(lead, event.target.value)}/></label>
                   {photoCaption(spec, lead) && (() => {
                     const cap = photoCaption(spec, lead)!
-                    // A card the shape of a real mat — border, picture, and the band underneath
-                    // where the line lives. The placement comes from `captionLayout` + `captionBox`,
-                    // the same two calls `CollageSlideStage` makes, so this card cannot drift from
-                    // what the stage shows or from what the MP4 prints.
-                    const mat = { w: 300, h: 236, border: 12, band: 72 }
-                    const lay = captionLayout(cap, mat.w, mat.h, mat.h - mat.border - mat.band, mat.border, mat.band)
-                    const src = photos[lead]?.path ? photoUrl(photos[lead]) : ''
                     return <>
-                      {src && <div className="cv2-cap-live">
-                        <div className="cv2-cap-mat" style={{ width: mat.w, height: mat.h,
-                             clipPath: 'inset(0 round 4px)' }}>
-                          <img src={src} alt="" style={{ top: mat.border, left: mat.border, right: mat.border, bottom: mat.band }}/>
-                          {cap.text.trim() && <span className={captionClasses(cap)}
-                                                    style={{ ...captionBox(cap, lay, mat.w), fontFamily: fontStack(captionFontFamily(cap.font, (item as { fontFamily?: string }).fontFamily)) }}>{cap.text}</span>}
-                        </div>
-                        <span className="cv2-note">how this line sits on the photo — the stage and the MP4 place it with these same numbers</span>
-                      </div>}
                       <div className="cv2-row">
                         <span className="cv2-lab">Style</span>
                         <div className="collage-choices">{(['plain', 'outline', 'band'] as const).map(style => (
@@ -686,10 +692,17 @@ export function CollageEditorV2({
                           <button type="button" key={align} className={(cap.align ?? 'center') === align ? 'active' : ''}
                                   title={`Put the line on the ${align}`}
                                   onClick={() => setCaption(lead, { align })}>{align}</button>))}</div>
-                        <span className="cv2-lab">Weight</span>
-                        {/* Not a checkbox, on purpose: drawtext opens the one TTF a family ships and
-                            these families have no bold face, so a control here would lie. */}
-                        <b className="cv2-fixed">the font decides</b>
+                        {/* The third axis of the same model: `align` moves the line across the mat,
+                            `place` moves it down. `bottom` is the band under the picture — what every
+                            caption written before this option had — and the other two put the line on
+                            the picture, inset by the same pad the left/right edges keep. Both engines
+                            read it: `captionLayout()` for the preview, the `place` branch of
+                            `caption_filter()` for the MP4. */}
+                        <span className="cv2-lab">Place</span>
+                        <div className="collage-choices">{CAPTION_PLACES_UI.map(([value, label, hint]) => (
+                          <button type="button" key={value} className={(cap.place ?? 'bottom') === value ? 'active' : ''}
+                                  title={hint}
+                                  onClick={() => setCaption(lead, { place: value })}>{label}</button>))}</div>
                       </div>
                       <div className="cv2-row">
                         <label title="How big the line is as a share of the mat's width — the same fraction the render hands to drawtext"><span>Size</span>
@@ -721,18 +734,29 @@ export function CollageEditorV2({
                           <FontPicker value={captionFontFamily(cap.font, (item as { fontFamily?: string }).fontFamily)}
                                       onChange={family => setCaption(lead, { font: family })}
                                       sample={cap.text}/>
+                          {/* Not a bold or italic checkbox, on purpose: drawtext opens the one TTF a
+                              family ships and these families have no bold face, so a control here
+                              would be a lie. The font decides. */}
                           {cleanCaption(focus.caption)?.font !== undefined && <button type="button" className="cv2-unset"
                                       title={`Use the slide's own font instead (${captionFontFamily(null, (item as { fontFamily?: string }).fontFamily)})`}
                                       onClick={() => setCaption(lead, { font: undefined })}><RotateCcw size={12}/> slide's</button>}
                         </div>
                       </div>
-                      <span className="cv2-note">Size, colour, style, alignment and face are the whole
-                        caption model — the render has no bold or italic for these families, so there
-                        is nothing here to tick.</span>
+                      <span className="cv2-note">Text, size, colour, treatment, alignment, place and
+                        face are the whole caption model — the render has no bold or italic for these
+                        families, so there is nothing here to tick.</span>
                       <div className="cv2-actions">
                         <button type="button" className="btn ghost small" onClick={() => setField(lead, 'caption', undefined)}>No caption</button>
                         <button type="button" className="btn ghost small" onClick={() => applyToAll('caption')}
                                 title={`Every photo gets photo ${lead + 1}'s caption line`}>Copy to all</button>
+                        {/* The other way round: this photo's *look* becomes the pile's, so every
+                            captioned photo inherits it and only this one keeps the words. Written
+                            through `cleanCaptionStyle`, which is the same normaliser the render's
+                            `normalize_collage()` uses for `spec['caption']` — a style, never a
+                            sentence. */}
+                        <button type="button" className="btn ghost small" onClick={() => setSpec({ caption: cleanCaptionStyle(cap) })}
+                                title="Every captioned photo inherits this line's size, colour, treatment, place and face — the words stay on this photo">
+                          Look for the whole collage</button>
                       </div>
                     </>
                   })()}
@@ -757,9 +781,11 @@ export function CollageEditorV2({
                   <button type="button" className="cv2-tog" onClick={() => solo(lead)}
                           title="Show only this photo, and keep every other one's timing where it is">solo</button>
                   <button type="button" className={`cv2-tog${photoLocked(spec, lead) ? ' on' : ''}`}
-                          onClick={() => setField(lead, 'locked', !photoLocked(spec, lead) || undefined)}
-                          title="A locked photo takes no group edit and no drag">
-                    {photoLocked(spec, lead) ? <Lock size={12}/> : <Unlock size={12}/>} lock</button>
+                          onClick={() => setField(lead, 'locked', photoLocked(spec, lead) ? undefined : true)}
+                          title={photoLocked(spec, lead)
+                            ? 'Locked: group edits (Shuffle, Copy to all, the checked rows) and the look-across copy skip this photo. Click to unlock it again.'
+                            : 'Lock this photo: group edits and the look-across copy stop touching it. Its own panel still edits it.'}>
+                    {photoLocked(spec, lead) ? <Lock size={12}/> : <Unlock size={12}/>}{photoLocked(spec, lead) ? ' unlock' : ' lock'}</button>
                 </div>
 
                 {/* A4 — Match: one photo's authored decisions onto the others, and the slide's

@@ -893,5 +893,51 @@ class FourBoundaryLaneTests(unittest.TestCase):
                                msg="the bar's right edge is the truth about the MP4's length")
 
 
+
+class FieldEditableTest(unittest.TestCase):
+    """The lock is a rule about *group* edits, and the bug it caused was absolute: the button that
+    unlocks a photo wrote through the same guard the lock refused, so a locked photo stayed locked
+    forever. `fieldEditable()` answers it as a value, so it can be tested as one."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.node = shutil.which("node")
+        if not cls.node or not DRIVER.exists():
+            raise unittest.SkipTest("needs node and the lane math driver")
+
+    def _run(self, cases: list[dict]) -> list[dict]:
+        proc = subprocess.run(
+            [self.node, "--experimental-strip-types", str(DRIVER)],
+            input=json.dumps({"cases": cases}), capture_output=True, text=True, timeout=180,
+        )
+        if proc.returncode != 0:
+            self.fail(f"lane math driver failed: {proc.stderr.strip()[:2000]}")
+        return json.loads(proc.stdout)
+
+    CASES = [
+        {"edit": {"locked": True, "group": True, "key": "anim"}},      # a group edit skips it
+        {"edit": {"locked": True, "group": False, "key": "anim"}},     # the photo you are on still edits
+        {"edit": {"locked": True, "group": True, "key": "locked"}},    # the way out always works
+        {"edit": {"locked": True, "group": False, "key": "locked"}},
+        {"edit": {"locked": False, "group": True, "key": "caption"}},  # unlocked: nothing is refused
+        {"edit": {"locked": False, "group": False, "key": "until"}},
+    ]
+    WANT = [False, True, True, True, True, True]
+
+    def test_the_lock_refuses_group_edits_and_nothing_else(self) -> None:
+        got = [entry["edit"] for entry in self._run(self.CASES)]
+        self.assertEqual(got, self.WANT, "which writes a locked photo survives has changed")
+
+    def test_the_editors_ask_the_shared_rule(self) -> None:
+        """Both writers, one rule — the inline copy of the condition is what trapped the button."""
+        v2 = (REPO / "src" / "CollageEditorV2.tsx").read_text(encoding="utf-8")
+        self.assertEqual(v2.count("!fieldEditable({ locked: photoLocked({ photos: list } as CollageSpec, i), group, key })"), 2)
+        self.assertNotIn("(group && key !== 'locked'", v2, "the guard went back inline")
+        math = (REPO / "src" / "CollageLaneMath.ts").read_text(encoding="utf-8")
+        self.assertIn("if (opts.key === 'locked') return true", math)
+        self.assertIn("return !opts.group || !opts.locked", math)
+
+
+
 if __name__ == "__main__":
     unittest.main()

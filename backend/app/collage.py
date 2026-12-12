@@ -1975,7 +1975,13 @@ def photo_ken_burns(spec: dict[str, Any], i: int) -> bool:
 CAPTION_SIZE_MIN = 0.02      # fraction of the mat's width
 CAPTION_SIZE_MAX = 0.16
 CAPTION_TEXT_MAX = 120
-CAPTION_DEFAULTS = {"size": 0.055, "color": "#2f322c", "style": "plain", "align": "center"}
+CAPTION_DEFAULTS = {"size": 0.055, "color": "#2f322c", "style": "plain", "align": "center", "place": "bottom"}
+
+#: Where the line sits. `bottom` is the band under the picture — the placement every caption
+#: written before this option had, and the one a project nobody edited keeps. `top` and `center`
+#: put the line on the picture itself, inset by the same pad the left/right alignments use.
+#: Same tuple as `CAPTION_PLACES` in src/collageCore.ts, whose `captionLayout()` is the preview's
+#: copy of the branch below.
 #: The family a caption falls back to when neither the caption nor the slide names one.
 #: Same string as `CAPTION_FALLBACK_FONT` in `src/collageCore.ts`, and it matters: the
 #: picker in the popup shows the family that results from the chain below, so the name the
@@ -1983,6 +1989,7 @@ CAPTION_DEFAULTS = {"size": 0.055, "color": "#2f322c", "style": "plain", "align"
 CAPTION_FONT_FALLBACK = "Montserrat"
 CAPTION_STYLES = ("plain", "outline", "band")
 CAPTION_ALIGNS = ("left", "center", "right")
+CAPTION_PLACES = ("bottom", "top", "center")
 _HEX_COLOR = re.compile(r"^#([0-9a-fA-F]{6})$")
 
 
@@ -2032,6 +2039,10 @@ def clean_caption_style(raw: Any) -> dict[str, Any]:
         out["style"] = raw["style"]
     if raw.get("align") in CAPTION_ALIGNS:
         out["align"] = raw["align"]
+    # Every place is written, `bottom` included: an explicit `bottom` on one photo is an answer to
+    # the pile's `top`, and dropping the default here would let the inherited place win again.
+    if raw.get("place") in CAPTION_PLACES:
+        out["place"] = raw["place"]
     family = raw.get("font")
     if isinstance(family, str) and family.strip():
         out["font"] = family.strip()[:64]
@@ -2108,7 +2119,15 @@ def caption_filter(cap: dict[str, Any], fontfile: str | None, mat_w: int, mat_h:
     else:
         x = "(w-text_w)/2"
     band = bottom - size
-    if band >= size * 0.9:
+    place = cap.get("place") or "bottom"
+    if place == "top":
+        # floor(x + 0.5) for the new branches: Python rounds a .5 to even and JavaScript rounds it
+        # up, and a caption one pixel off between the preview and the MP4 is a caption nobody can
+        # line up. `Math.round()` in `captionLayout()` is the other half of this pair.
+        y = str(max(0, math.floor(border + pad + 0.5)))
+    elif place == "center":
+        y = str(max(0, math.floor(border + (photo_h - size) / 2 + 0.5)))
+    elif band >= size * 0.9:
         y = str(max(0, round(photo_h + border + band / 2 - size / 2)))
     else:
         y = str(max(0, mat_h - round(size) - max(3, round(mat_h * 0.02))))
