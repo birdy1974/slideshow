@@ -29,6 +29,7 @@ from app.font_registry import font_files, font_path
 from app.collage import (
     CAPTION_DEFAULTS,
     CAPTION_FONT_FALLBACK,
+    CAPTION_PLACES,
     CAPTION_SIZE_MAX,
     CAPTION_SIZE_MIN,
     CAPTION_TEXT_MAX,
@@ -362,6 +363,17 @@ class CaptionTwinTest(unittest.TestCase):
         {"spec": {"photos": [{"path": "/a.jpg", "caption": {"text": "Links", "align": "left", "size": 0.14, "style": "band"}}],
                   "hold": 2, "layout": "grid", "animation": "drop", "shape": "4:3", "seed": 1},
          "matW": 520, "matH": 400, "photoH": 300, "border": 20, "bottom": 100},
+        {"spec": {"photos": [{"path": "/a.jpg", "caption": {"text": "On the picture", "place": "top", "size": 0.13}}],
+                  "hold": 2, "layout": "grid", "animation": "drop", "shape": "4:3", "seed": 1},
+         "matW": 400, "matH": 360, "photoH": 280, "border": 16, "bottom": 80},
+        {"spec": {"photos": [{"path": "/a.jpg", "caption": {"text": "Middle", "place": "center", "align": "left"}}],
+                  "hold": 2, "layout": "grid", "animation": "drop", "shape": "4:3", "seed": 1},
+         "matW": 520, "matH": 400, "photoH": 300, "border": 20, "bottom": 100},
+        {"spec": {"photos": [{"path": "/a.jpg", "caption": {"text": "Band again", "place": "bottom"}},
+                              {"path": "/b.jpg", "caption": {"text": "Inherited"}}],
+                  "caption": {"place": "top", "style": "band", "color": "#ffffff"},
+                  "hold": 2, "layout": "grid", "animation": "drop", "shape": "4:3", "seed": 1},
+         "matW": 400, "matH": 360, "photoH": 280, "border": 16, "bottom": 80},
         {"spec": {"photos": [{"path": "/a.jpg", "caption": {"text": "Right", "align": "right", "color": "#ffffff"}}],
                   "hold": 2, "layout": "grid", "animation": "drop", "shape": "4:3", "seed": 1, "sway": True},
          "matW": 300, "matH": 300, "photoH": 300, "border": 0, "bottom": 0},
@@ -387,6 +399,43 @@ class CaptionTwinTest(unittest.TestCase):
             self.assertEqual(y, entry["layout"]["y"], "the line sits at a different height")
             self.assertEqual(x, entry["layout"]["x"], "the line is aligned differently")
 
+    def test_a_pile_place_survives_the_editor_and_the_save_gate(self) -> None:
+        """The pile carries a `place` the photos answer to. The JS normaliser and the Python one have
+        to agree on *both* halves — which photo overrides (index 0 says `bottom`, so `bottom` it is)
+        and which inherits (index 1 takes the pile's `top`) — because a dropped default is how an
+        inherited style comes back to life on reopen."""
+        case = next(c for c in self.CASES if c["spec"].get("caption"))  # the pile case
+        entry = _run_node([case])[0]
+        spec = normalize_collage({"type": "collage", "collage": case["spec"]})
+        self.assertEqual(entry["caption"], photo_caption(spec, 0))
+        self.assertEqual(entry["caption"]["place"], "bottom", "the photo's own answer did not survive")
+        second = _run_node([{**case, "index": 1}])[0]
+        self.assertEqual(second["caption"]["place"], "top", "a photo with no opinion lost the pile's place")
+        self.assertEqual(photo_caption(spec, 1)["place"], "top")
+
+    def test_all_three_places_put_the_line_in_the_same_spot_in_both(self) -> None:
+        """Not the caption the case happens to carry: every place on every mat. The driver calls
+        `captionLayout()` three times; the render is asked for the same three lines, so a branch that
+        exists in one engine and not the other cannot survive this."""
+        for case, entry in zip(self.CASES, _run_node(self.CASES)):
+            spec = normalize_collage({"type": "collage", "collage": case["spec"]})
+            cap = photo_caption(spec, 0)
+            self.assertIsNotNone(cap)
+            self.assertIsNotNone(entry["places"])
+            self.assertEqual([w["place"] for w in entry["places"]], ["top", "center", "bottom"],
+                             "the driver stopped answering all three places, so this loop compares nothing")
+            self.assertEqual(len({w["y"] for w in entry["places"]}), 3,
+                             "two places landed on the same line — one of the branches is not a branch")
+            for want in entry["places"]:
+                filt = caption_filter({**cap, "place": want["place"]}, "/fonts/f.ttf",
+                                      case["matW"], case["matH"], case["photoH"], case["border"], case["bottom"])
+                size = float(re.search(r"fontsize=([0-9.]+)", filt).group(1))            # type: ignore[union-attr]
+                y = int(re.search(r"[^:]*y=(\d+)", filt).group(1))                       # type: ignore[union-attr]
+                self.assertEqual(y, want["y"], f'{want["place"]} on {case["matW"]}x{case["matH"]}: '
+                                               f"preview y={want['y']}, render y={y}")
+                self.assertAlmostEqual(size, want["size"], places=3)
+                self.assertLess(y, case["matH"], "the line was placed below the mat it belongs to")
+
     def test_the_switches_read_the_same_way_in_both(self) -> None:
         for case in self.CASES:
             entry = _run_node([case])[0]
@@ -406,6 +455,7 @@ class CaptionTwinTest(unittest.TestCase):
 ROOT = Path(__file__).resolve().parents[2]
 V2 = (ROOT / "src" / "CollageEditorV2.tsx").read_text(encoding="utf-8")
 CORE = (ROOT / "src" / "collageCore.ts").read_text(encoding="utf-8")
+BACK = (ROOT / "backend" / "app" / "collage.py").read_text(encoding="utf-8")
 STAGE = (ROOT / "src" / "App.tsx").read_text(encoding="utf-8")
 BACK = (ROOT / "backend" / "app" / "collage.py").read_text(encoding="utf-8")
 
@@ -446,6 +496,70 @@ class CaptionFontTest(unittest.TestCase):
         fonts = Path(__file__).resolve().parents[2] / "public" / "fonts"
         missing = [family for family in font_files() if font_path(family, False, False, fonts) is None]
         self.assertEqual(missing, [], "families the picker offers but the render cannot open: " + repr(missing[:6]))
+
+
+
+class CaptionPlaceTest(unittest.TestCase):
+    """Where the line sits vertically. The band under a polaroid mat was the only answer the model
+    had; `place` adds the two that put the line on the picture. The promise that matters most is the
+    boring one: `bottom` is the default *and* the old rule untouched, so every project made before
+    this option renders exactly as it did — `test_the_placement_numbers_are_the_ones_the_preview_uses`
+    still expects y=314 for the same mat, and that is not a coincidence.
+    """
+
+    def _mat(self, place, **extra):
+        # A 400x360 mat, a 280px picture under a 16px border, an 80px band: the same mat the
+        # placement test above measures, so the two sets of numbers can be read side by side.
+        cap = {**CAPTION_DEFAULTS, "text": "X", **extra}
+        if place:
+            cap["place"] = place
+        filt = caption_filter(cap, "/fonts/f.ttf", 400, 360, 280, 16, 80)
+        size = int(float(re.search(r"fontsize=([0-9.]+)", filt).group(1)))        # type: ignore[union-attr]
+        y = int(re.search(r"[^:]*y=(\d+)", filt).group(1))                        # type: ignore[union-attr]
+        return size, y
+
+    def test_bottom_is_the_default_and_it_is_the_old_number(self) -> None:
+        self.assertEqual(CAPTION_DEFAULTS["place"], "bottom")
+        self.assertEqual(CAPTION_PLACES, ("bottom", "top", "center"))
+        self.assertEqual(self._mat(""), self._mat("bottom"))
+        self.assertEqual(self._mat("bottom"), (22, 314))
+
+    def test_top_and_center_hug_the_picture_not_the_band(self) -> None:
+        # pad = max(2, round(border * 0.6)) = 10, so a line at the top keeps the same inset the
+        # left/right alignments keep, and a centred line is centred on the *picture*.
+        self.assertEqual(self._mat("top"), (22, 26))
+        self.assertEqual(self._mat("center"), (22, 145))
+        self.assertLess(self._mat("center")[1], 280, "a centred line belongs to the picture, not the band")
+
+    def test_a_place_is_only_kept_if_it_is_one_of_the_three(self) -> None:
+        self.assertEqual(clean_caption({"text": "x", "place": "top"}), {"text": "x", "place": "top"})
+        # `bottom` is written when it is chosen, because on one photo it is an answer to the pile's
+        # `top`; dropping a default here is how an inherited style comes back to life on reopen.
+        self.assertEqual(clean_caption({"text": "x", "place": "bottom"}), {"text": "x", "place": "bottom"})
+        for junk in ("middle", True, "LEFT", 1, None, ""):
+            self.assertNotIn("place", clean_caption({"text": "x", "place": junk}), f"{junk!r} is not a place")
+        self.assertNotIn("place", clean_caption({"text": "x"}))
+
+    def test_a_photo_can_send_the_pile_line_back_to_the_band(self) -> None:
+        item = _item([{"path": _paths(1)[0], "caption": {"text": "mine", "place": "bottom"}}],
+                     caption={"place": "top"})
+        self.assertEqual(photo_caption(normalize_collage(item), 0)["place"], "bottom",
+                         "an explicit bottom lost to the inherited top")
+        other = _item([{"path": _paths(2)[0], "caption": "two"}], caption={"place": "top"})
+        self.assertEqual(photo_caption(normalize_collage(other), 0)["place"], "top",
+                         "a photo with no opinion should inherit the pile's place")
+
+    def test_the_editor_offers_all_three_and_writes_the_field(self) -> None:
+        self.assertIn("setCaption(lead, { place: value })", V2)
+        self.assertIn("CAPTION_PLACES_UI.map", V2)
+        # the panel's list is keyed off the core's tuple, so a fourth place cannot appear in only one
+        self.assertIn("Array<[typeof CAPTION_PLACES[number], string, string]>", V2)
+        self.assertIn("export const CAPTION_PLACES = ['bottom', 'top', 'center']", CORE)
+        self.assertIn("place: 'bottom'", CORE)
+        # the preview reads the same three branches the render does, in the same order
+        self.assertIn("const place = cap.place ?? CAPTION_DEFAULTS.place", CORE)
+        self.assertIn("place === 'center' ? Math.max(0, Math.round(border + (photoH - size) / 2))", CORE)
+        self.assertIn('elif place == "center":', BACK)
 
 
 if __name__ == "__main__":

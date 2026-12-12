@@ -1095,7 +1095,10 @@ export interface CollageSpec {
   kenBurns?: boolean
   /** The style every photo without its own caption inherits: same shape, and a bare string
    *  is allowed. Mirrors `spec["caption"]` in the backend's validator. */
-  caption?: CollageCaption | string
+  /** The pile's caption is a *look*, never a line: the same shape `cleanCaptionStyle()` returns and
+   *  the same shape `normalize_collage()` stores under `spec["caption"]`. `text` is dropped by
+   *  `photoCaption()`, so a sentence written for the collage cannot print itself on every photo. */
+  caption?: Partial<CollageCaption> | string
   /** Gentle idle sway after landing (corkboard). */
   sway?: boolean
   /** Corner decorations: washi tape, a pin, or a mix. Missing = none. */
@@ -2441,6 +2444,9 @@ export interface CollageCaption {
   color?: string
   style?: 'plain' | 'outline' | 'band'
   align?: 'left' | 'center' | 'right'
+  /** Where the line sits: in the band under the picture (`bottom`, which is what every caption
+   *  written before this option had), or inside the picture at its top or its middle. */
+  place?: 'top' | 'center' | 'bottom'
   /** Caption family; absent means the slide's own font. */
   font?: string
 }
@@ -2448,7 +2454,13 @@ export interface CollageCaption {
 export const CAPTION_SIZE_MIN = 0.02
 export const CAPTION_SIZE_MAX = 0.16
 export const CAPTION_TEXT_MAX = 120
-export const CAPTION_DEFAULTS = { size: 0.055, color: '#2f322c', style: 'plain', align: 'center' } as const
+export const CAPTION_DEFAULTS = { size: 0.055, color: '#2f322c', style: 'plain', align: 'center', place: 'bottom' } as const
+
+/** The three vertical places a caption line can take. `bottom` is the polaroid band the mat was
+ *  designed around; `top` and `center` put the line *on* the picture, inset by the same pad the
+ *  left and right alignments measure from. Same tuple as `CAPTION_PLACES` in backend/app/collage.py,
+ *  and `captionLayout()` here is the preview's copy of the `place` branch in `caption_filter()`. */
+export const CAPTION_PLACES = ['bottom', 'top', 'center'] as const
 
 /** The family a caption falls back to when neither it nor the slide names one — the same
  *  string as `CAPTION_FONT_FALLBACK` in backend/app/collage.py. */
@@ -2485,6 +2497,7 @@ export function cleanCaptionStyle (raw: unknown): Partial<CollageCaption> {
   if (HEX_COLOR.test(color) && color.toLowerCase() !== CAPTION_DEFAULTS.color) out.color = color.toLowerCase() as CollageCaption['color']
   if (src.style === 'outline' || src.style === 'band') out.style = src.style
   if (src.align === 'left' || src.align === 'right') out.align = src.align
+  if (src.place === 'top' || src.place === 'center' || src.place === 'bottom') out.place = src.place
   const font = typeof src.font === 'string' ? src.font.trim() : ''
   if (font) out.font = font.slice(0, 64)
   return out
@@ -2507,6 +2520,7 @@ export function cleanCaption (raw: unknown): CollageCaption | null {
   if (HEX_COLOR.test(color)) out.color = color.toLowerCase() as CollageCaption['color']
   if (src.style === 'outline' || src.style === 'band') out.style = src.style
   if (src.align === 'left' || src.align === 'right') out.align = src.align
+  if (src.place === 'top' || src.place === 'center' || src.place === 'bottom') out.place = src.place
   const font = typeof src.font === 'string' ? src.font.trim() : ''
   if (font) out.font = font.slice(0, 64)
   return out
@@ -2518,6 +2532,7 @@ export type CollageCaptionFull = CollageCaption & {
   color: string
   style: 'plain' | 'outline' | 'band'
   align: 'left' | 'center' | 'right'
+  place: 'top' | 'center' | 'bottom'
 }
 
 /** Photo i's caption with its defaults filled in, or null when it has nothing to say. */
@@ -2539,10 +2554,17 @@ export function captionLayout (cap: CollageCaption, matW: number, matH: number, 
   const size = Math.max(6, Math.min(Math.max(matW, matH), Math.floor((cap.size ?? CAPTION_DEFAULTS.size) * matW + 0.5)))
   const pad = Math.max(2, Math.round(border * 0.6))
   const band = bottom - size
-  const y = band >= size * 0.9
-    ? Math.max(0, Math.round(photoH + border + band / 2 - size / 2))
-    : Math.max(0, matH - Math.round(size) - Math.max(3, Math.round(matH * 0.02)))
-  return { size, pad, y, align: cap.align ?? CAPTION_DEFAULTS.align, left: pad, bottomOffset: matH - y }
+  const place = cap.place ?? CAPTION_DEFAULTS.place
+  // `bottom` is the original rule, untouched: a caption nobody re-placed lands where it always
+  // did, which is the whole promise to a project that was made before this option existed. The
+  // other two ride the picture, inset by `pad` — the same distance `align: left/right` keeps from
+  // the sides — so a line at any height belongs to the frame the same way.
+  const y = place === 'top' ? Math.max(0, Math.round(border + pad))
+    : place === 'center' ? Math.max(0, Math.round(border + (photoH - size) / 2))
+      : band >= size * 0.9
+        ? Math.max(0, Math.round(photoH + border + band / 2 - size / 2))
+        : Math.max(0, matH - Math.round(size) - Math.max(3, Math.round(matH * 0.02)))
+  return { size, pad, y, align: cap.align ?? CAPTION_DEFAULTS.align, place, left: pad, bottomOffset: matH - y }
 }
 
 /**
@@ -3589,8 +3611,13 @@ export function normalizeCollage (raw: unknown): CollageSpec | undefined {
   const rmin = num(c.randomSizeMin)
   const rmax = num(c.randomSizeMax)
   const bgLook = c.backgroundLook && typeof c.backgroundLook === 'object' ? photoLookOf(c.backgroundLook) : undefined
+  // The pile's caption is a style every captioned photo inherits — `photoCaption()` below merges
+  // `cleanCaptionStyle(spec.caption)`, so a normaliser that dropped it would quietly switch the
+  // preview's inherited look off while the render (`normalize_collage()`'s `pile_caption`) kept it on.
+  const pile = cleanCaptionStyle(c.caption)
   return {
     photos,
+    ...(Object.keys(pile).length ? { caption: pile } : {}),
     layout: COLLAGE_LAYOUTS_ALL.includes(c.layout as CollageLayout) ? c.layout as CollageLayout : 'stack',
     animation: COLLAGE_ANIM_IDS_ALL.includes(c.animation as CollageAnimation)
       ? c.animation as CollageAnimation : 'drop',

@@ -250,6 +250,12 @@ class CaptionAndLegendTest(unittest.TestCase):
     * *"typing text one letter at a time, the text should stay and all style and colour options"* —
       the caption field dropped focus after every character and offered one third of the caption model.
 
+    The follow-up round took two of these answers back out again — the six-swatch colour key and the
+    caption's example card, both of which cost the settings column space they were not worth — and
+    fixed two more things: a lock that could be closed but never opened, and a caption model whose
+    vertical placement was hard-wired to the band under the picture. `place` (bottom / top / center)
+    is now a field in both engines, and the tests below are fenced to keep the removed markup out.
+
     The focus bug is the instructive one: React identifies an element by the *function* that renders it,
     and `Section` used to be declared inside `CollageEditorV2`. A new function object each render meant a
     new component type, so typing a character unmounted and rebuilt the whole panel — input, caret and
@@ -327,6 +333,7 @@ class CaptionAndLegendTest(unittest.TestCase):
             "style": "setCaption(lead, { style })",
             "align": "setCaption(lead, { align })",
             "font": "setCaption(lead, { font: family })",
+            "place": "setCaption(lead, { place: value })",
         }
         for field, needle in writes.items():
             self.assertIn(needle, self.v2, f"the caption's {field} cannot be set in the new interface")
@@ -336,6 +343,14 @@ class CaptionAndLegendTest(unittest.TestCase):
             self.assertIn(word, self.v2)
         self.assertIn("(['left', 'center', 'right'] as const).map(align", self.v2)
         self.assertIn("(['plain', 'outline', 'band'] as const).map(style", self.v2)
+        # the three places come from the core's own tuple, not from a list this file invented
+        self.assertIn("Array<[typeof CAPTION_PLACES[number], string, string]>", self.v2)
+        for chip in ("['top', 'top'", "['center', 'center'", "['bottom', 'bottom'"):
+            self.assertIn(chip, self.v2, f"the place picker lost the {chip} chip")
+        # the lit chip is the photo's place, not the first row of the table
+        self.assertIn("className={(cap.place ?? 'bottom') === value ? 'active' : ''}", self.v2)
+        # and the pile's look is reachable from here, written through the render's own normaliser
+        self.assertIn("setSpec({ caption: cleanCaptionStyle(cap) })", self.v2)
         self.assertIn("maxLength={140}", self.v2)
 
     def test_the_caption_colour_is_the_pickers_colour(self) -> None:
@@ -352,57 +367,94 @@ class CaptionAndLegendTest(unittest.TestCase):
         panel = self.v2[self.v2.index('className="cv2-caption"'):]
         self.assertNotIn('<input type="color"', panel[:panel.index("cv2-extras")])
 
-    def test_the_caption_preview_places_the_line_the_way_the_stage_does(self) -> None:
-        """A preview drawn by hand drifts. The card and the stage both call `captionLayout` +
-        `captionBox`, so what is styled is what is painted — and the MP4 is painted from the same five
-        numbers (`caption_filter()` in backend/app/collage.py)."""
-        self.assertIn("captionLayout(cap, mat.w, mat.h, mat.h - mat.border - mat.band, mat.border, mat.band)", self.v2)
-        self.assertIn("captionBox(cap, lay, mat.w)", self.v2)
-        self.assertIn("captionClasses(cap)", self.v2)
+    def test_the_caption_line_is_placed_by_one_function(self) -> None:
+        """Whether or not a panel draws a sample, the answer to "where does this line sit" may live in
+        exactly one place: `captionLayout` + `captionBox` in the core, which is what
+        `CollageSlideStage` renders and what the MP4 paints from (`caption_filter()` reads the same
+        five numbers). A hand-rolled second copy in a preview is how a caption ends up in one place on
+        screen and another in the file."""
         self.assertIn("captionBox(cap, lay, g.wPx)", self.app)
         self.assertIn("captionClasses(cap)", self.app)
         self.assertIn("export function captionBox", self.core)
         self.assertIn("export function captionClasses", self.core)
-        # one rule, in one place: neither caller may re-derive the box
+        self.assertEqual(self.core.count("align === 'left' ? lay.pad"), 1)
+        # neither caller may re-derive the box
         self.assertNotIn("lay.align === 'left' ? { left: lay.pad, right: 'auto'", self.app)
         self.assertNotIn("textAlign: 'left' as const", self.app)
-        self.assertEqual(self.core.count("align === 'left' ? lay.pad"), 1)
-        self.assertEqual(self.v2.count("textShadow: outline ?"), 0)
+        self.assertNotIn("textShadow: outline ?", self.app)
+        self.assertNotIn("textShadow: outline ?", self.v2)
 
-    # ------------------------------------------------------------- the legend under the bars
-    def test_the_bars_come_with_a_key(self) -> None:
-        """Six swatches, and every one of them is the element the row actually draws — `.collage-bar-block`,
-        a `.collage-bar-zone`, `.collage-bar-ghost`, `.collage-bar-handle` — so the key cannot describe a
-        picture the bars have stopped painting. The four boundary lines get their words above the ruler
-        they name, not floating over the photo-name column."""
-        self.assertIn('className="collage-bar-legend"', self.bars)
-        for swatch in ("collage-bar-block", "collage-bar-zone arrive", "collage-bar-zone depart",
-                       "collage-bar-zone rest", "collage-bar-ghost", "collage-bar-handle"):
-            self.assertIn(swatch, self.bars, f"the key lost its {swatch} swatch")
-        self.assertEqual(self.bars.count("collage-bar-legend-item"), 6)
-        for word in ("arriving", "on screen", "leaving", "waiting", "suggested", "outgoing transition"):
-            self.assertIn(word, self.bars, f"the key lost the {word} note")
-        for word in ("appears", "arrived", "leaves", "gone"):
-            self.assertRegex(self.bars, r"%s: '%s'" % ("start|land|leave|gone".split()[["appears", "arrived", "leaves", "gone"].index(word)], word)
-                             if False else "'%s'" % word)
-        self.assertRegex(self.bars, r"export const BAR_EDGE_WORD: Record<LaneEdge, string> = \{ start: 'appears', land: 'arrived', leave: 'leaves', gone: 'gone' \}")
+    def test_the_caption_panel_has_no_example_card(self) -> None:
+        """Asked for, then taken back out: the preview above the panel already draws the line on the
+        photo, and the settings column is the scarce space. Fenced so the markup cannot come back with
+        its rules still in the stylesheet (or the other way round)."""
+        for name in ("cv2-cap-live", "cv2-cap-mat", "cv2-fixed"):
+            self.assertNotIn(name, self.v2, f"the caption panel renders {name} again")
+            self.assertNotIn("." + name, self.css, f".{name} is a rule for markup nobody renders")
+
+    # ------------------------------------------------------------- the space the bars get back
+    def test_the_bars_have_no_colour_key(self) -> None:
+        """The six-swatch legend went for the same reason: it cost the timing block vertical space.
+        What remains is the cheap half — the four boundary names, under the ruler they label — plus the
+        tooltips that explain the hatching, which is why those strings are fenced here: with the key
+        gone they are the only explanation the bar has."""
+        self.assertNotIn("collage-bar-legend", self.bars)
+        self.assertNotIn("collage-bar-legend", self.css)
+        self.assertRegex(self.bars, r"export const BAR_EDGE_WORD: Record<LaneEdge, string> = "
+                                   r"\{ start: 'appears', land: 'arrived', leave: 'leaves', gone: 'gone' \}")
+        self.assertIn('className="collage-bar-values collage-bar-edge-legend"', self.bars)
         self.assertIn("collage-bar-line ${edge}", self.bars)
-        self.assertRegex(self.bars, r"\{BAR_EDGE_WORD\[edge\]\}")
-        # the sentence that used to do all this labelling is gone
-        self.assertNotIn(">appears · arrived · leaves · gone<", self.bars)
+        self.assertRegex(self.css, r"\.collage-bar-ruler \.collage-bar-edge-legend\{[^}]*gap:9px")
+        self.assertNotIn(">appears · arrived · leaves · gone<", self.bars)   # the old floating sentence
+        for hint in ("Drag: when it appears", "Drag: when its entrance is over",
+                     "Drag: when its exit begins", "Drag: when it is fully gone"):
+            self.assertIn(hint, self.bars, f"the tooltips are the only legend left and {hint!r} is gone")
 
-    def test_every_class_the_legend_and_the_card_use_has_a_rule(self) -> None:
+    # ------------------------------------------------------------- the name beside a bar
+    def test_the_photo_name_beside_the_bar_is_readable(self) -> None:
+        """Reported as a styling problem, and it was one: the filename inherited 8px from the key cell,
+        in the body face, in the same colour as the boundary labels — twelve rows of names read as
+        ruling lines. It gets a face, a size and a colour of its own, room to shrink into an ellipsis,
+        a brighter tone on the checked row, and a tooltip, because it is the one element that is always
+        truncated."""
+        self.assertRegex(self.css, r"\.collage-bar-name\{[^}]*font:600 9px Manrope")
+        self.assertRegex(self.css, r"\.collage-bar-name\{[^}]*min-width:0")
+        self.assertRegex(self.css, r"\.collage-bar-name\{[^}]*text-overflow:ellipsis")
+        self.assertRegex(self.css, r"\.collage-bar-row\.active \.collage-bar-name\{color:#eef2e6\}")
+        self.assertRegex(self.bars, r'<span className="collage-bar-name" title=\{photo\.name \|\| photo\.path\}')
+
+    # ------------------------------------------------------------- the lock has to open again
+    def test_a_locked_photo_can_be_unlocked(self) -> None:
+        """The lock button wrote through `setField`, and `setField` refused every write for a locked
+        photo — including the write that would clear the flag. So the button could lock a photo and
+        never unlock it. The bug is the guard, so the fence is on the guard's shape."""
+        # `group` is what decides whether the lock applies at all: inverted to `>= 1`, every write
+        # becomes a group edit and a locked photo is uneditable again.
+        self.assertEqual(self.v2.count("const group = targets.length > 1"), 2,
+                         "both writers have to agree on what a group edit is")
+        # The rule itself is `fieldEditable()` in `CollageLaneMath.ts`, which has driver cases of its
+        # own; what is fenced here is that both writers ask it, that they ask it the same way, and that
+        # the inline condition which trapped the button does not come back.
+        self.assertEqual(self.v2.count(
+            "if (!targets.includes(i) || !fieldEditable({ locked: photoLocked({ photos: list } as CollageSpec, i), group, key })) return p"), 2)
+        for gone in ("(group && key !== 'locked'", "|| photoLocked({ photos: list } as CollageSpec, i)) return p"):
+            self.assertNotIn(gone, self.v2, f"the guard went back inline: {gone!r}")
+        self.assertRegex(self.v2, r"import \{[^}]*fieldEditable[^}]*\} from './CollageLaneMath'")
+        self.assertIn("onClick={() => setField(lead, 'locked', photoLocked(spec, lead) ? undefined : true)}", self.v2)
+        # and the button says what clicking it will do, so a locked photo is not a mystery
+        self.assertIn("{photoLocked(spec, lead) ? ' unlock' : ' lock'}", self.v2)
+        self.assertIn("Click to unlock it again.", self.v2)
+
+    def test_every_class_the_bars_and_the_caption_panel_use_has_a_rule(self) -> None:
         defined = defined_classes(self.css)
         for source, where in ((self.bars, "the timing bars"), (self.v2, "the caption panel")):
             ghosts = sorted(t for t in class_tokens(source) if t not in defined)
             self.assertEqual(ghosts, [], f"{where} sets classes the stylesheet never defines: {ghosts}")
         # and each of them has a rule of its own, not a passing mention as somebody's ancestor
-        for name in ("collage-bar-legend", "collage-bar-legend-item", "collage-bar-legend-chip",
-                     "collage-bar-edge-legend", "cv2-cap-live", "cv2-cap-mat", "cv2-colour", "cv2-fixed"):
+        for name in ("collage-bar-edge-legend", "cv2-colour", "cv2-cap-font", "cv2-caption"):
             self.assertTrue(styled_as_block(self.css, name), f".{name} is set by markup but never styled")
-        # the container the old stylesheet already carried a dead hook for is the one being used now
-        self.assertRegex(self.css, r"\.collage-bar-legend\{[^}]*flex-wrap:wrap")
-        self.assertEqual(self.css.count(".collage-bar-legend{"), 1, "a class should not be declared twice")
+        # the caption colour picker is styled for this dark popup, not borrowed unstyled from a light one
+        self.assertRegex(self.css, r"\.frame-editor \.swatch-picker \.swatch-foot\{background:#2a2e27")
         # the edge names hang off the track they label, and out-weigh the ruler's own right-align
         self.assertIn('className="collage-bar-values collage-bar-edge-legend"', self.bars)
         self.assertRegex(self.css, r"\.collage-bar-ruler \.collage-bar-edge-legend\{[^}]*gap:9px")

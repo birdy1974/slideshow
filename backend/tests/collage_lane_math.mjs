@@ -84,6 +84,8 @@ for (const c of input.cases) {
     } : null,
     selection: m.nextSelection(c.sel ?? [], c.index ?? 0, c.mode ?? 'single', c.count ?? 0),
     group: c.anchor ? m.groupShift(rect, span, c.from ?? 0, c.to ?? 0, c.anchor, c.others ?? []) : null,
+    // the lock: may this field be written for this photo by this edit?
+    edit: c.edit ? m.fieldEditable({ locked: !!c.edit.locked, group: !!c.edit.group, key: c.edit.key }) : null,
     burst: runBurst(m, c.script),
   })
 }

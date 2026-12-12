@@ -245,6 +245,24 @@ export function dragEdge (
  * soon as the item carries what was written (a new `source` identity), which is
  * also what keeps an untouched slide from being rewritten at all.
  */
+/**
+ * May this photo's field be written by the edit in progress?
+ *
+ * A lock is a *group* thing: it keeps `Shuffle`, `Copy to all`, the checked rows and the
+ * look-across copy from touching a photo the person asked to have left alone. It was implemented as
+ * an inline `!photoLocked(...)` inside the writer, which meant the button that operates the lock was
+ * itself refused by the lock — a locked photo could never be unlocked again. Two exemptions, both of
+ * which the feature needs to make any sense:
+ *
+ * * **the `locked` key itself** — the way out always works;
+ * * **a write with one target** — when the photo is the only target, the panel is editing the photo
+ *   the person is standing on, and refusing that left a locked photo with no editable field at all.
+ */
+export function fieldEditable (opts: { locked: boolean, group: boolean, key: string }): boolean {
+  if (opts.key === 'locked') return true
+  return !opts.group || !opts.locked
+}
+
 export interface BurstSlot<T> { source: unknown; spec: T }
 
 /** The spec to edit right now, and the slot to keep for the next write. */
