@@ -983,6 +983,10 @@ main{max-width:1680px;margin:auto;padding:34px 36px 70px}.project-heading{displa
 .frame-editor .preview-top{flex:0 0 auto}
 .frame-editor .modal-foot{flex:0 0 auto}
 .frame-head-actions{display:flex;align-items:center;gap:10px}
+/* `.preview-top>div` lays its children out in a column — right for the title on the left, wrong for
+   the actions on the right, where three controls stacked at 28px each overflow a 60px bar and the way
+   across to the other collage editor ends up half outside the header. */
+.frame-head-actions{flex-direction:row}
 .frame-layout-toggle{display:flex;align-items:center;gap:2px;background:#2a2e27;border:1px solid #3a3e36;border-radius:7px;padding:3px}
 .frame-layout-toggle button{display:flex;align-items:center;gap:6px;height:26px;padding:0 9px;border:0;border-radius:5px;background:transparent;color:#a7aca0;font-size:9px;font-weight:700;white-space:nowrap;letter-spacing:.2px}
 .frame-layout-toggle button:hover{color:#eef2e6}
@@ -1212,6 +1216,25 @@ main{max-width:1680px;margin:auto;padding:34px 36px 70px}.project-heading{displa
 .motion-controls .btn{height:26px;padding:0 8px;font-size:9px}
 .motion-controls .btn.ghost{background:#fff;border-color:#d9dad4}
 .frame-editor .motion-controls .btn.ghost{background:#2a2e27;border-color:#3a3e36;color:#c9ccc3}
+/* ---- the popup's controls, in the popup's colours --------------------------------------
+   `.btn.ghost`, `.check-label` and `.collage-shuffle-scope` are written for the light pages, and the
+   frame editor's chrome is dark (`#1e211d`, `color:#fff`). A ghost chip therefore painted near-white
+   ink on a near-white ground: which is why the way across to the other collage interface read as an
+   empty space rather than as a button. The tokens are the ones the line above already used for one
+   group — here they are the whole popup's, so every chip in every frame editor is readable. */
+.frame-editor .btn.ghost{background:#2a2e27;border:1px solid #3a3e36;color:#c9ccc3}
+.frame-editor .btn.ghost:hover:not(:disabled){border-color:#718f46;color:#e8f0d8;background:#31362c}
+.frame-editor .check-label{color:#c9ccc3}
+.frame-editor .check-label input:not(:checked)+span{background:#3a3e36;border-color:#4d5247;color:transparent}
+.frame-editor .collage-shuffle-scope{color:#a8ada2}
+.frame-editor .collage-anim-hint{color:#9aa293}
+/* Both collage popups carry the same `.frame-layout-toggle` group to get across, so the group itself
+   needs nothing new. This only says which half is still a choice: the marked half is where you are
+   (and does nothing), so the *other* one takes the accent the app uses for anything live. */
+.editor-switch button.active{cursor:default}
+.editor-switch button:not(.active){color:#cfe0b4}
+.editor-switch button:not(.active) svg{color:var(--lime)}
+.editor-switch button:not(.active):hover{background:#3a4232;color:#eef2e6}
 .motion-controls .btn.danger{color:#9b2c22;border-color:#e3b4ae}
 .motion-note{margin:8px 0 0;color:#8b8f86;font-size:8px;line-height:1.5}
 .frame-editor .motion-note{color:#8d9285}
@@ -1702,6 +1725,14 @@ main{max-width:1680px;margin:auto;padding:34px 36px 70px}.project-heading{displa
 .collage-bar-line.gone{background:#e07a5f}
 .collage-bar-ghost{position:absolute;top:7px;bottom:7px;border:1px dashed #6c7660;border-radius:4px;pointer-events:none;opacity:.75}
 .collage-bar-playhead{position:absolute;top:-3px;bottom:-3px;width:1px;background:#f2f4ee;pointer-events:none;box-shadow:0 0 3px #0009}
+/* The moving playhead. `CollageTimingBars` subscribes to the preview's own MotionClock and writes
+   one CSS variable per frame on the root, which every line here reads — so the second you are
+   looking at in the picture is the second the rows show, with no React render in between.
+   `.live-head` reserves the strip the readout hangs in, so a number can never land on a tick. */
+.collage-bar.live-head{padding-top:19px}
+.collage-bar-playhead{z-index:3}
+.collage-bar.live-head .collage-bar-playhead{background:#eaf3d8;box-shadow:0 0 0 1px #0006,0 0 7px #c9ed6d59}
+.collage-bar-playhead s{position:absolute;top:-16px;left:0;transform:translateX(-50%);font:800 8px/12px Manrope;color:#141a0c;background:var(--lime);border-radius:3px;padding:0 4px;white-space:nowrap}
 .collage-bar-values{display:flex;justify-content:flex-end;align-items:center;gap:4px}
 .collage-bar-values em{font:700 8px Manrope;color:#a7ada0;font-style:normal;white-space:nowrap;min-width:24px;text-align:right}
 .collage-bar-values em.land{color:#a3cd63}
@@ -2346,6 +2377,13 @@ html.modal-open,html.modal-open body{overflow:hidden}
 .cv2-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;border-top:1px dashed #3a3e36;padding-top:9px}
 .cv2-lab{font:800 8px Manrope;letter-spacing:1px;color:#8b907f;text-transform:uppercase;flex:0 0 auto}
 .cv2-row select,.cv2-inline select{height:26px;border:1px solid #494e45;border-radius:6px;background:#20231f;font-size:11px;color:#fff;flex:1;min-width:96px}
+/* The animation browser's chip, sized for this popup's compact rows. `.transition-chip` is written for
+   the old popup's full-width lane row — `width:100%`, 33px, `grid-column:2` — and here it sits beside a
+   speed slider and a note, so it takes the same 26px height and shrink-to-fit width as every other
+   control in the row. The chip itself, its tile and its browser are the app's; this only fits it in. */
+.cv2-row .transition-chip{width:auto;flex:0 1 auto;min-width:0;max-width:225px;height:26px;padding:0 7px;grid-column:auto}
+.cv2-row .transition-chip .chip-name{font-size:10px}
+.cv2-row .transition-chip .chip-symbol{width:16px;height:16px;flex-basis:16px}
 .cv2-row small,.cv2-note{font-size:9px;color:#92978e}
 .cv2-note{flex:1 0 100%;line-height:1.45}
 .cv2-extras{display:flex;align-items:center;gap:7px;flex-wrap:wrap;border-top:1px dashed #3a3e36;padding-top:9px}

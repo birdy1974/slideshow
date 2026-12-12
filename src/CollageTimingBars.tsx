@@ -16,6 +16,7 @@
 // was dragged. Double-click hands the whole window back to the schedule and the cascade
 // owns the photo again.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { MotionClock } from './textMotionScene'
 import type { CollageSpec } from './collageCore'
 import { entranceLength, exitChoice, exitFlyLength, exitMode, moveSpan, photoAt, photoCurve, COLLAGE_CURVE_LABELS, photoLand, photoLeave, photoStart, photoUntil, photoEdges } from './collageCore'
 import { LANE_FPS, MIN_WINDOW, dragBoundary, nextSelection, pinBoundary, slideGroup, slideWindow } from './CollageLaneMath'
@@ -42,6 +43,12 @@ export interface CollageTimingBarsProps {
   fps?: number
   /** The preview's clock, so a boundary can be snapped to what is on screen right now. */
   playhead?: number
+  /** The preview's *running* clock. Given, the playhead line is live: this component subscribes to
+   *  the same MotionClock the photos are drawn with and writes one CSS variable on the root, which
+   *  every `.collage-bar-playhead` reads. A variable rather than a prop because the alternative is a
+   *  React render per frame in a component that is otherwise all drag state — and because it is the
+   *  only way the line can be in two places (the ruler and every row) at once and still agree. */
+  clock?: MotionClock
   /** A click on the ruler's ground asks the popup to move the preview there. */
   onSeek?: (seconds: number) => void
   /** Row order, as indices into `spec.photos`: the bar follows the strip above it, which
@@ -142,7 +149,7 @@ function exitLabel (spec: CollageSpec, i: number): string {
   return `${named} out · ${fly.toFixed(2)}s fly`
 }
 
-export function CollageTimingBars({ spec, duration, selected, onSelected, onChange, fps = LANE_FPS, playhead, onSeek, order, tail }: CollageTimingBarsProps) {
+export function CollageTimingBars({ spec, duration, selected, onSelected, onChange, fps = LANE_FPS, playhead, clock, onSeek, order, tail }: CollageTimingBarsProps) {
   const photos = spec.photos ?? []
   const hold = Math.max(0.5, Number(duration) || 0.5)
   const tailSec = Number.isFinite(tail) ? Math.max(0, Number(tail) || 0) : 0
@@ -157,6 +164,21 @@ export function CollageTimingBars({ spec, duration, selected, onSelected, onChan
   }, [order, photos.length])
   const drag = useRef<Held | null>(null)
   const [moving, setMoving] = useState(false)
+  const rootRef = useRef<HTMLDivElement | null>(null)
+
+  // The line rides the preview's clock, and nothing re-renders because of it. `subscribe` calls the
+  // listener once on the spot, so a clock that is paused or a bar that just mounted still shows the
+  // playhead where the preview actually is rather than at zero.
+  useEffect(() => {
+    if (!clock) return
+    const paint = (at: number) => {
+      const clamped = Math.max(0, Math.min(span, at))
+      rootRef.current?.style.setProperty('--bar-head', `${(clamped / span) * 100}%`)
+      if (headTimeRef.current) headTimeRef.current.textContent = `${clamped.toFixed(2)}s`
+    }
+    paint(clock.now())
+    return clock.subscribe(paint)
+  }, [clock, span])
 
   const percent = useCallback((t: number) => `${Math.max(0, Math.min(100, (t / span) * 100))}%`, [span])
   const trackOf = (node: EventTarget | null): LaneRect | null => {
@@ -232,7 +254,8 @@ export function CollageTimingBars({ spec, duration, selected, onSelected, onChan
       // "exactly where I am looking", without dragging a 4 px line onto a tick. Alt pins
       // the near end of the window, so a click left of centre means "starts here" and one
       // right of centre "ends here".
-      const target = event.shiftKey && Number.isFinite(playhead) ? (playhead as number)
+      const live = clock ? clock.now() : playhead
+      const target = event.shiftKey && Number.isFinite(live) ? (live as number)
         : Math.max(0, Math.min(span, rect ? ((event.clientX - rect.left) / rect.width) * span : 0))
       const edge: LaneEdge = event.shiftKey
         ? (['start', 'land', 'leave', 'gone'] as LaneEdge[]).reduce((best, k) => Math.abs(held[k] - target) < Math.abs(held[best] - target) ? k : best, 'start' as LaneEdge)
@@ -255,9 +278,16 @@ export function CollageTimingBars({ spec, duration, selected, onSelected, onChan
   const step = span > 240 ? 30 : span > 120 ? 15 : span > 45 ? 5 : span > 15 ? 2 : 1
   for (let t = 0; t <= span + 0.001; t += step) ticks.push(Math.round(t * 100) / 100)
   const head = Number.isFinite(playhead) ? percent(playhead as number) : null
+  // A live clock wins: the variable says where the line is, so the style never changes and React is
+  // never involved. Without a clock this is the old, static behaviour, byte for byte.
+  const showHead = !!clock || head !== null
+  const headStyle: React.CSSProperties = clock ? { left: 'var(--bar-head, 0%)' } : { left: head as string }
+  // The line's own second, written beside it. Imperative on purpose: it lives inside the same
+  // per-frame paint as `--bar-head`, so the number and the position cannot be a frame apart.
+  const headTimeRef = useRef<HTMLElement | null>(null)
 
   return (
-    <div className={`collage-bar${moving ? ' moving' : ''}`}>
+    <div ref={rootRef} className={`collage-bar${moving ? ' moving' : ''}${clock ? ' live-head' : ''}`}>
       <div className="collage-bar-ruler">
         <span className="collage-bar-key collage-bar-all">
           <input type="checkbox" checked={selected.length >= photos.length}
@@ -271,7 +301,7 @@ export function CollageTimingBars({ spec, duration, selected, onSelected, onChan
           {tailSec > 0 && <u className="collage-bar-handle" style={{ left: percent(hold), width: `${((span - hold) / span) * 100}%` }}
                          title={`The outgoing transition handle — ${(span - hold).toFixed(2)}s of frames the next slide dissolves with. Nothing arrives or leaves in here; a departure that should be SEEN has to end past this line.`}/>}
           {ticks.map(t => <b key={t} style={{ left: percent(t) }}><s>{Math.round(t)}</s></b>)}
-          {head !== null && <i className="collage-bar-playhead" style={{ left: head }}/>}
+          {showHead && <i className="collage-bar-playhead" style={headStyle}>{clock && <s ref={node => { headTimeRef.current = node }}/>}</i>}
         </div>
         <span className="collage-bar-values">appears · arrived · leaves · gone</span>
       </div>
@@ -335,7 +365,7 @@ export function CollageTimingBars({ spec, duration, selected, onSelected, onChan
                                 : `Drag: when it is fully gone · ${win.gone.toFixed(2)}s · ${exitLabel(spec, i)}`}/>
                 ))}
               </div>
-              {head !== null && <i className="collage-bar-playhead" style={{ left: head }}/>}
+              {showHead && <i className="collage-bar-playhead" style={headStyle}/>}
             </div>
             <span className="collage-bar-values">
               {(['start', 'land', 'leave', 'gone'] as LaneEdge[]).map(edge => (

@@ -12,9 +12,18 @@
 // writes is an absolute second the render reads the same way (`photo_window()` in
 // `backend/app/collage.py`), snapped to a whole frame of the project's output rate — which
 // is what makes the bar's right edge the truth about where the MP4 ends.
-import { useMemo, useRef, useState } from 'react'
-import { ChevronDown, Dice1, Dices, Eye, EyeOff, Frame, ImageIcon, Lock, Pencil, RotateCcw, Trash2, Unlock } from 'lucide-react'
-import { CollageSlideStage, CollageGroupHead, ARRANGEMENT_FAMILIES, COLLAGE_LAYOUTS } from './App'
+import { useCallback, useMemo, useRef, useState } from 'react'
+import { ArrowLeftRight, ChevronDown, Clock3, Dice1, Dices, Eye, EyeOff, Frame, ImageIcon, LayoutGrid, ListVideo, Lock, Pencil, RotateCcw, Shuffle, Trash2, Unlock } from 'lucide-react'
+import { AnimPicker } from './AnimPicker'
+import { BeatStudioPanel } from './BeatStudioPanel'
+// The app's own UI tables and controls, imported rather than re-typed: the labels, the hints and the
+// order of every picker in this popup are the ones the shipped editor shows and the render answers to.
+import {
+  ARRANGEMENT_FAMILIES, ANIM_FAMILY_LABEL, COLLAGE_CAMERAS, COLLAGE_FRAMES, COLLAGE_LAYOUTS,
+  COLLAGE_LOOK_ANIMS_UI, COLLAGE_MOTION_GROUPS, COLLAGE_MOTIONS_UI, COLLAGE_SHAPES, COLLAGE_STICKERS,
+  CollageSlideStage, CollageGroupHead, NumberStepper, animHint, exitLabel, useCollageBeats,
+  type AudioTrack,
+} from './App'
 import { CollageArrangementThumb } from './CollageArrangementThumb'
 import { FontPicker } from './FontPicker'
 import { CollageTimingBars } from './CollageTimingBars'
@@ -23,11 +32,13 @@ import { CollageMatchPanel } from './CollageMatchPanel'
 import type { BarLane } from './CollageTimingBars'
 import { LANE_FPS, beginWrite, nextSelection, recordWrite } from './CollageLaneMath'
 import type { BurstSlot } from './CollageLaneMath'
-import type { CollageAnimation, CollageBgFit, CollageCaption, CollageCaptionFull, CollageExit, CollageExitChoice, CollageFrame, CollageFrameShape, CollagePhoto, CollageSpec } from './collageCore'
+import type { CollageAnimation, CollageBgFit, CollageCaption, CollageCaptionFull, CollageExit, CollageExitChoice, CollageFrame, CollageFrameShape, CollageLookAnim, CollageMotion, CollagePhoto, CollageSpec, CollageStickers } from './collageCore'
+import type { MotionClock } from './textMotionScene'
 import {
-  ANIM_FAMILIES, COLLAGE_ANIM_IDS_ALL, COLLAGE_BG_FITS, COLLAGE_EXIT_ROWS, COLLAGE_FRAME_SHAPES,
-  CAPTION_DEFAULTS, captionFontFamily, COLLAGE_LAYOUTS_ALL, COLLAGE_SHAPES, MAX_COLLAGE_PHOTOS, animLabelOf, animSpeed, arrangementSlots,
-  COLLAGE_TEMPLATES, freeFromDisplayed,
+  ANIM_FAMILIES, COLLAGE_BG_FITS, COLLAGE_EXIT_ROWS, COLLAGE_FRAME_SHAPES,
+  CAPTION_DEFAULTS, captionFontFamily, COLLAGE_LAYOUTS_ALL, MAX_COLLAGE_PHOTOS, animHasDirection, animLabelOf, animSpeed, arrangementSlots,
+  collageTemplate, COLLAGE_TARGET_MOTIONS, COLLAGE_TEMPLATES, exitTotal, freeFromDisplayed,
+  MOTION_AMOUNT_MAX, MOTION_AMOUNT_MIN, MOTION_DURATION_MAX, MOVE_RANGE, TURN_RANGE, photoLookAnim, photoMotion, photoSize, photoTurnTo, scaleAllPhotoSizes,
   baseDuration, collageDuration, collageShuffle, defaultDelay, entranceLength, exitChoice,
   exitFlyLength, exitSpeed, hash01, photoAnim, photoDelay, photoFrame, photoHidden,
   cleanCaption, photoCaption, photoLand, photoLeave, photoLocked, photoMirror, photoOpacity, photoSwitchState, photoTilt,
@@ -68,6 +79,13 @@ export interface CollageEditorV2Props {
   /** Halve this slide at the playhead — the same operation the old popup offers, because the
    *  cut is a property of the slide and not of the interface used to look at it. */
   onSplit?: (at: number) => void
+  /** The soundtrack rows, the slide's offset into them and whether they loop. Beat sync needs all
+   *  three, and it is a setting of the slide rather than of the interface used to reach it. */
+  audioTracks?: AudioTrack[]
+  holdStart?: number
+  audioLoop?: boolean
+  /** B8: copy this slide's markers onto every collage slide above it — the studio's own button. */
+  onApplyMarkers?: (patch: { beats: number[], beatsOff?: number[] }) => void
 }
 
 const NO_TIMELINE: TimelinePicture[] = []
@@ -89,6 +107,7 @@ export function CollageEditorV2({
   item, isNew = false, stacked = false, livePatch, onSave, onClose, onPickPhotos, onPickBackground,
   onOpenCaption, onReplacePhoto, onEditPhoto, onEditBackground, timeline = NO_TIMELINE, photoUrl,
   fps = LANE_FPS, onSwitchEditor, getPreviousItem, onSplit,
+  audioTracks = [], holdStart = 0, audioLoop = false, onApplyMarkers,
 }: CollageEditorV2Props) {
   // The write-ahead burst, shared with the old popup through `CollageLaneMath`: a group
   // edit walks the selection inside one handler, and each patch has to build on the last
@@ -150,7 +169,7 @@ export function CollageEditorV2({
   }
 
   const [selected, setSelected] = useState<number[]>([])
-  const [open, setOpen] = useState<Record<string, boolean>>({ timing: true, photo: true, arrangement: false, background: false, captions: false, batch: false })
+  const [open, setOpen] = useState<Record<string, boolean>>({ timing: true, photo: true, motion: false, arrangement: false, slide: false, frame: false, beats: false, background: false, captions: false, batch: false })
   const lead = selected.length ? selected[0] : null
   const rate = Number.isFinite(fps) && fps > 0 ? Math.round(fps) : LANE_FPS
   const focus = lead !== null ? photos[lead] : undefined
@@ -180,8 +199,37 @@ export function CollageEditorV2({
     setSpec({ photos: photosNow().map((p, i) => ({ ...p, slot: order.indexOf(i) })) })
   }
   const [drag, setDrag] = useState<{ from: number; over: number | null } | null>(null)
+  /* The stage hands its MotionClock up once (see `CollageSlideStage`'s `onClock`). Held in state so
+     the timing bars mount with it as soon as it exists, and the pause it carries is the stage's own —
+     a click on a bar stops the picture through the same door as the transport's Stop button, so the
+     transport keeps telling the truth about what is playing. */
+  const [clock, setClock] = useState<MotionClock | null>(null)
+  const pauseRef = useRef<() => void>(() => {})
+  // Stable, because the stage hands the clock over from an effect: an inline arrow would be a new
+  // function every render and the effect would re-run forever.
+  const takeClock = useCallback((next: MotionClock, pause: () => void) => {
+    pauseRef.current = pause
+    setClock(was => (was === next ? was : next))
+  }, [])
 
 
+  /* The two arrangement tools the shipped popup has had all along: they rewrite `slot`, the same field
+     the strip's drag writes, so reversing here and dragging there cannot disagree about the order the
+     render composites and arrives in. Free layout places photos by hand, so both stand down. */
+  const freeLayout = spec.layout === 'free'
+  const reversePositions = () => setSpec({ photos: photosNow().map((ph, i) => ({ ...ph, slot: shown.length - 1 - shown.indexOf(i) })) })
+  const randomPositions = () => {
+    if (shown.length < 2) return
+    let order: number[]
+    do {
+      order = [...shown]
+      for (let k = order.length - 1; k > 0; k--) {
+        const j = Math.floor(Math.random() * (k + 1))
+        ;[order[k], order[j]] = [order[j], order[k]]
+      }
+    } while (order.every((photo, i) => photo === shown[i]))
+    setSpec({ photos: photosNow().map((ph, i) => ({ ...ph, slot: order.indexOf(i) })) })
+  }
   const solo = (index: number) => setSpec({ photos: photosNow().map((p, i) => ({ ...p, hidden: i !== index || undefined })) })
   const applyToAll = (key: keyof CollagePhoto) => {
     if (lead === null) return
@@ -220,6 +268,27 @@ export function CollageEditorV2({
   )
 
   const defFrame = photoFrame(spec, null)
+  /* Everything below is a control the shipped popup has always had and this one did not: the
+     pile-wide entrance and exit (with their browsers, speeds, families and random rolls), the hold,
+     the group timing actions, the frame and shape defaults, stickers, camera, the seed, beat sync and
+     the slide's own caption line. Each writes the same `CollageSpec` field through the same
+     `collageCore` reader the old popup uses, so a slide edited here opens there unchanged — and the
+     MP4 was already reading all of them. */
+  const { beatStatus, beatPeaks, beatsReady, beatHint, reanalyseBeats } = useCollageBeats({ spec, setSpec, audioTracks, holdStart, audioLoop })
+  const setFrame = (change: Partial<NonNullable<CollageSpec['frame']>>) => setSpec({ frame: { ...defFrame, ...change } })
+  const exitChosen = exitChoice(spec)
+  const hasExit = exitChosen !== 'none' || photos.some(p => p.exit && p.exit !== 'none')
+  const anyEntrance = photos.some((_, i) => photoAnim(spec, i) !== 'none')
+  const averageSize = photos.length
+    ? Math.round(photos.reduce((sum, _, i) => sum + photoSize(spec, i), 0) / photos.length * 100) : 100
+  const setAllSizes = (v: number) => setSpec({ photos: scaleAllPhotoSizes(specNow(), v), randomSize: undefined })
+  const resetSizes = () => setSpec({ photos: photosNow().map(photo => { const { size, ...rest } = photo; return rest as CollagePhoto }) })
+  const setAllWaits = (v: number) => setSpec({ photos: photosNow().map(photo => ({ ...photo, delay: Math.max(0, Math.min(30, v)) })) })
+  const spreadEvenly = () => setSpec({ photos: photosNow().map(photo => { const { delay, ...rest } = photo; return rest as CollagePhoto }) })
+  // The motion's own window: a photo cannot keep moving after the slide has ended.
+  const laneDurationMax = Math.min(MOTION_DURATION_MAX, Math.max(1, Math.ceil(total)))
+  const template = collageTemplate(spec.template)
+  const slotDelta = photos.length - template.slots.length
 
   // The backdrop is `PopupBackdrop`, not a wrapper this file invented. `src/layers.tsx` is the one
   // place that knows what a popup sits on: it applies `.modal-backdrop` (`position:fixed;inset:0`,
@@ -245,7 +314,7 @@ export function CollageEditorV2({
             <span>{photos.length} PHOTO{photos.length === 1 ? '' : 'S'} · {total.toFixed(2)}S · {rate} FPS · {selected.length > 1 ? `${selected.length} SELECTED` : lead !== null ? `PHOTO ${lead + 1}` : 'NOTHING SELECTED'}</span>
           </div>
           <div className="frame-head-actions">
-            {onSwitchEditor && <button type="button" className="btn ghost small" title="Close this one and open the collage editor the app has always had" onClick={onSwitchEditor}>Original editor</button>}
+            {onSwitchEditor && <div className="frame-layout-toggle editor-switch" role="group" aria-label="Collage interface"><button type="button" onClick={onSwitchEditor} title="Close this one and open the collage editor the app has always had — the preview, with every setting in the column beside it. Nothing is saved twice: both editors write the same slide."><LayoutGrid size={14}/><span>Original</span></button><button type="button" className="active" aria-disabled="true" title="The interface you are in — the photo strip and one timing bar per photo under the preview"><ListVideo size={14}/><span>Bars</span></button></div>}
             <button type="button" className="btn ghost small" onClick={onClose}>Cancel</button>
             <button type="button" className="btn dark small" onClick={onSave}>{isNew ? 'Add slide' : 'Apply'}</button>
           </div>
@@ -268,7 +337,8 @@ export function CollageEditorV2({
                                selectedIndices={selected}
                                onSelectPhoto={(i, additive) => setSelected(nextSelection(selected, i, additive ? 'toggle' : 'single', photos.length))}
                                onMovePhoto={(i, cx, cy) => { setField(i, 'cx', Math.round(cx * 10) / 10); setField(i, 'cy', Math.round(cy * 10) / 10) }}
-                               onRotatePhoto={(i, degrees) => setField(i, 'rot', degrees)}/>
+                               onRotatePhoto={(i, degrees) => setField(i, 'rot', degrees)}
+                               onClock={takeClock}/>
             </div>
             {/* ------------------------------------------- 2 · the photos, in arrival order */}
             <div className="cv2-strip">
@@ -302,8 +372,13 @@ export function CollageEditorV2({
               <button type="button" className="cv2-chip add" onClick={onPickPhotos} title="Add photos to the collage">+ photos</button>
             </div>
             {/* --------------------------------- 3 · one timing row per photo, same order */}
+            {/* `clock` is what turns the bar's playhead into a moving line: the bars subscribe to the
+                same clock the photos are drawn with, so the line under the preview is the frame the
+                preview is on. A click on a row's ground asks the stage to stop there, through the
+                stage's own pause — the transport keeps telling the truth about what is playing. */}
             <CollageTimingBars spec={spec} duration={total} selected={selected} onSelected={setSelected}
-                               onChange={setLaneSeconds} fps={rate} order={shown}
+                               onChange={setLaneSeconds} fps={rate} order={shown} clock={clock ?? undefined}
+                               onSeek={at => { pauseRef.current(); clock?.seek(at) }}
                                tail={Number(item.transitionTime) || 0}/>
           </div>
 
@@ -325,6 +400,9 @@ export function CollageEditorV2({
                   <label title="When this photo starts leaving. Blank = the hold and the exit schedule decide."><span>Leaves at</span>
                     <input type="number" min={0} step={String(1 / rate)} value={photoLeave(spec, lead) ?? ''} placeholder="auto"
                            onChange={event => setLaneSeconds(lead, 'leave', event.target.value)}/><b>s</b></label>
+                  <label title="Seconds after the previous photo appears before this one does. Blank = the even auto-stagger."><span>Waits</span>
+                    <input type="number" min={0} max={30} step={0.5} value={focus.delay ?? ''} placeholder="auto"
+                           onChange={event => { const v = Number(event.target.value); setField(lead, 'delay', Number.isFinite(v) && v > 0 ? Math.min(30, v) : undefined) }}/><b>s</b></label>
                   <label title="The instant this photo appears. Blank = the pile's stagger."><span>Appears at</span>
                     <input type="number" min={0} step={String(1 / rate)} value={focus.at ?? ''} placeholder="auto"
                            onChange={event => setLaneSeconds(lead, 'at', event.target.value)}/><b>s</b></label>
@@ -333,17 +411,26 @@ export function CollageEditorV2({
                            onChange={event => setLaneSeconds(lead, 'until', event.target.value)}/><b>s</b></label>
                 </div>
 
+                {/* The entrance picker is the app's `AnimPicker`, not a list of names: ninety-odd
+                    arrivals, each one previewed by a tile drawn with the same `photoState()` the stage
+                    and the MP4 sample, grouped and searchable, with favourites. A `<select>` could not
+                    show a move, and it silently capped this popup at whatever ids it chose to list. */}
                 <div className="cv2-row">
                   <span className="cv2-lab">Entrance</span>
-                  <select value={photoAnim(spec, lead)} onChange={event => setField(lead, 'anim', event.target.value || undefined)}>
-                    <option value="">inherit the collage</option>
-                    {COLLAGE_ANIM_IDS_ALL.map(id => <option key={id} value={id}>{animLabelOf(id)}</option>)}
-                  </select>
-                  <label title="How fast this photo's entrance runs"><small>speed</small>
-                    <input type="range" min={0.25} max={4} step={0.05} value={animSpeed(spec, lead)}
+                  <AnimPicker value={focus.anim} ariaLabel={`Entrance of photo ${lead + 1}`}
+                              inherit={{ label: `${animLabelOf(spec.animation)} · the collage's choice`, pick: () => setField(lead, 'anim', undefined) }}
+                              onChange={anim => setField(lead, 'anim', anim)}/>
+                  {animHasDirection(focus.anim ?? spec.animation) && <button type="button" className={`cv2-tog${focus.animDir === 1 ? ' on' : ''}`}
+                    title="Mirror this photo's reveal on its own axis — a wipe up becomes a wipe down"
+                    onClick={() => setField(lead, 'animDir', focus.animDir === 1 ? undefined : 1)}>reversed</button>}
+                  <label title="How fast this photo's entrance runs, on top of the collage's own speed"><small>speed</small>
+                    <input type="range" min={0.05} max={2} step={0.05} value={animSpeed(spec, lead)}
                            onChange={event => setField(lead, 'animSpeed', Number(event.target.value) === 1 ? undefined : Number(event.target.value))}/>
                     <b>{animSpeed(spec, lead).toFixed(2)}×</b></label>
-                  <span className="cv2-note">{entranceLength(spec, lead).toFixed(2)}s of arriving · {photoDelay(spec, lead).toFixed(2)}s wait</span>
+                  <button type="button" className={`cv2-tog${focus.animLock ? ' on' : ''}`}
+                          title="Keep this photo's entrance when the collage rolls the others"
+                          onClick={() => setField(lead, 'animLock', !focus.animLock || undefined)}><Lock size={12}/> keep</button>
+                  <span className="cv2-note">{entranceLength(spec, lead).toFixed(2)}s of arriving · {photoDelay(spec, lead).toFixed(2)}s wait · {animHint(focus.anim ?? spec.animation, false)}</span>
                 </div>
 
                 <div className="cv2-row">
@@ -437,24 +524,56 @@ export function CollageEditorV2({
                   })()}</span>
                 </div>
 
+                {/* A departure is an arrival read backwards, so this is the same browser with
+                    `phase="out"`: all ninety-odd entrances (each tile playing the leaving, not the
+                    coming) plus the five modes that are their own motion, in a 'Departs' tab. The
+                    `<select>` this replaces offered only those five — which is why the old popup
+                    could exit a photo in ways this one could not even name. */}
                 <div className="cv2-row">
                   <span className="cv2-lab">Exit</span>
-                  <select value={exitChoice(spec, lead)} onChange={event => setField(lead, 'exit', event.target.value || undefined)}>
-                    <option value="">inherit the collage</option>
-                    {COLLAGE_EXIT_ROWS.map(row => <option key={row.id} value={row.id as CollageExit}>{row.label}</option>)}
+                  <AnimPicker phase="out" value={focus.exit as CollageAnimation | undefined}
+                              ariaLabel={`Exit of photo ${lead + 1}`}
+                              inherit={{ label: `${exitLabel(exitChosen)} · the collage's choice`, pick: () => setField(lead, 'exit', undefined) }}
+                              onChange={() => undefined}
+                              onChangeExit={id => setField(lead, 'exit', id === 'none' ? undefined : id as CollageExitChoice)}/>
+                  <span className="cv2-note">{exitFlyLength(spec, lead).toFixed(2)}s of leaving · {animHint(focus.exit ?? exitChosen, true)}</span>
+                </div>
+
+                {/* The other half of a photo's life: what it keeps doing once it has landed, and
+                    what its colour does meanwhile. Both were in the shipped popup's lane row and
+                    nowhere here, and both are read by the render (`photo_motion()`, `photo_look()`). */}
+                <div className="cv2-row">
+                  <span className="cv2-lab">Motion</span>
+                  <select value={photoMotion(spec, lead).id} title={COLLAGE_MOTIONS_UI.find(m => m.id === photoMotion(spec, lead).id)?.hint}
+                          onChange={event => setField(lead, 'motion', event.target.value === 'none' ? undefined : event.target.value as CollageMotion)}>
+                    {COLLAGE_MOTION_GROUPS.map(grp => <optgroup key={grp.id} label={grp.label}>
+                      {COLLAGE_MOTIONS_UI.filter(m => m.group === grp.id).map(m => <option key={m.id} value={m.id} title={m.hint}>{m.label}</option>)}
+                    </optgroup>)}
                   </select>
-                  <label title="How fast the departures run"><small>speed</small>
-                    <input type="range" min={0.25} max={4} step={0.05} value={exitSpeed(spec)}
-                           onChange={event => setSpec({ exitSpeed: Number(event.target.value) })}/>
-                    <b>{exitSpeed(spec).toFixed(2)}×</b></label>
-                  <span className="cv2-note">{exitFlyLength(spec, lead).toFixed(2)}s of leaving</span>
+                  {photoMotion(spec, lead).id !== 'none' && !COLLAGE_TARGET_MOTIONS.includes(photoMotion(spec, lead).id) && <label title="How big the motion is, as a share of its default"><small>strength</small>
+                    <input type="range" min={Math.round(MOTION_AMOUNT_MIN * 100)} max={Math.round(MOTION_AMOUNT_MAX * 100)} step={25}
+                           value={Math.round(photoMotion(spec, lead).amount * 100)}
+                           onChange={event => setField(lead, 'motionAmount', Number(event.target.value) === 100 ? undefined : Number(event.target.value) / 100)}/>
+                    <b>{Math.round(photoMotion(spec, lead).amount * 100)}%</b></label>}
+                  {photoMotion(spec, lead).id !== 'none' && <label title="How long the motion plays, from the moment this photo appears. 0 = for the whole slide"><small>over</small>
+                    <input type="number" min={0} max={laneDurationMax} step={0.1} value={focus.motionDuration ?? 0}
+                           onChange={event => setField(lead, 'motionDuration', Number(event.target.value) > 0 ? Number(event.target.value) : undefined)}/>
+                    <b>s</b></label>}
+                  {photoMotion(spec, lead).id === 'turn' && <label title="The angle it turns to, clockwise from its resting tilt"><small>turn to</small>
+                    <input type="number" min={-TURN_RANGE} max={TURN_RANGE} step={1} value={photoTurnTo(spec, lead)}
+                           onChange={event => setField(lead, 'turnTo', Number(event.target.value) || undefined)}/><b>°</b></label>}
+                  <span className="cv2-lab">Look</span>
+                  <select value={photoLookAnim(spec, lead) ?? 'none'} title={COLLAGE_LOOK_ANIMS_UI.find(l => l.id === (focus.lookAnim ?? 'none'))?.hint}
+                          onChange={event => setField(lead, 'lookAnim', event.target.value === 'none' ? undefined : event.target.value as CollageLookAnim)}>
+                    {COLLAGE_LOOK_ANIMS_UI.map(l => <option key={l.id} value={l.id} title={l.hint}>{l.label}</option>)}
+                  </select>
                 </div>
 
                 <div className="cv2-row">
                   <span className="cv2-lab">Shape</span>
                   <select value={focus.shape ?? ''} onChange={event => setField(lead, 'shape', event.target.value || undefined)}>
                     <option value="">arrangement's</option>
-                    {COLLAGE_SHAPES.map(s => <option key={s} value={s}>{s}</option>)}
+                    {COLLAGE_SHAPES.map(s => <option key={s.id} value={s.id} title={s.hint}>{s.label}</option>)}
                   </select>
                   <span className="cv2-lab">Frame</span>
                   <select value={(focus.frame?.shape ?? defFrame.shape ?? 'rect') as CollageFrameShape}
@@ -600,11 +719,34 @@ export function CollageEditorV2({
                   </div>
                 </div>)}
               </div>
+              {/* The aspect every photo is cropped to unless it says otherwise — the app's own chips,
+                  so the name and the hint are the ones the old popup and the render use. */}
+              <div className="collage-choices-group">
+                <span className="field-label">Photo shape<i className="group-note">{COLLAGE_SHAPES.find(s => s.id === spec.shape)?.hint}</i></span>
+                <div className="collage-choices">{COLLAGE_SHAPES.map(s => <button key={s.id} type="button" className={spec.shape === s.id ? 'active' : ''} title={s.hint} onClick={() => setSpec({ shape: s.id })}>{s.label}</button>)}</div>
+                <small>{COLLAGE_SHAPES.find(s => s.id === spec.shape)?.hint} — this is the default for every photo; give a single photo another shape in its own panel.</small>
+              </div>
+              {/* The gutter, only for the two layouts that have one — and with the same per-layout
+                  default the shipped popup shows, so a slide that never wrote a gap reads the same
+                  in both interfaces instead of claiming 0 in one and 1.6 in the other. */}
+              {(spec.layout === 'honeycomb' || spec.layout === 'photowall') && <div className="cv2-row">
+                <span className="cv2-lab">Gap</span>
+                <NumberStepper value={spec.gap ?? (spec.layout === 'photowall' ? 0.7 : 1.6)} min={0} max={12} step={0.5} ariaLabel="Grid gap"
+                               onChange={v => setSpec({ gap: v })}/>
+                <span className="cv2-note">%</span>
+              </div>}
+              {photos.length > 1 && <div className="cv2-row">
+                <span className="cv2-lab">Positions</span>
+                <button type="button" className="cv2-tog" disabled={freeLayout}
+                        title={freeLayout ? 'Free layout places photos by dragging them on the preview' : 'Reverse: the first photo takes the last position and so on'}
+                        onClick={reversePositions}><ArrowLeftRight size={12}/> reverse</button>
+                <button type="button" className="cv2-tog" disabled={freeLayout}
+                        title={freeLayout ? 'Free layout places photos by dragging them on the preview' : 'Put the photos into random positions of the layout'}
+                        onClick={randomPositions}><Shuffle size={12}/> random</button>
+                <span className="cv2-note">the strip above the timing bars drags the same order</span>
+              </div>}
               <div className="cv2-row">
-                <span className="cv2-lab">Shape</span>
-                <select value={spec.shape} onChange={event => setSpec({ shape: event.target.value as CollageSpec['shape'] })}>
-                  {COLLAGE_SHAPES.map(s => <option key={s} value={s}>{s}</option>)}
-                </select>
+                <span className="cv2-lab">Slots</span>
                 <label title="How many photos the arrangement holds"><small>photos</small>
                   <input type="number" min={1} max={MAX_COLLAGE_PHOTOS} step={1} value={photos.length}
                          onChange={event => {
@@ -613,6 +755,145 @@ export function CollageEditorV2({
                            else onPickPhotos()
                          }}/></label>
               </div>
+            </Section>
+
+            {/* ============================ the pile-wide entrances and exits, with the app's
+                own browsers (the settings this popup was missing, in the app's own chrome) ==== */}
+            <Section id="motion" title="Collage motion" hint={`${animLabelOf(spec.animation)} in · ${exitLabel(exitChosen)} out`}>
+              <div className="collage-anim-pick">
+                <AnimPicker value={spec.animation} ariaLabel="Photo entrance" onChange={anim => setSpec({ animation: anim })}/>
+                <button type="button" className="btn ghost small" disabled={!photos.length}
+                        title="Give every unlocked photo its own entrance, picked at random from the families ticked below. The names are written onto the photos, so what you see is what the MP4 renders — and a photo you locked keeps its own."
+                        onClick={() => roll('enter', true)}><Shuffle size={12}/> Random</button>
+              </div>
+              <small className="collage-anim-hint">{animHint(spec.animation, false)}</small>
+              <div className="cv2-row">
+                <span className="cv2-lab">Arrival</span>
+                <label title="How fast the photos arrive: one multiplier for the whole entrance — the sweep, the fade-in, a pendulum's swing and the export's step-by-step masks together. The slide length follows."><small>speed</small>
+                  <input type="range" min={0.05} max={2} step={0.05} disabled={!anyEntrance} value={animSpeed(spec)}
+                         onChange={event => { const v = Math.round(Number(event.target.value) * 20) / 20; setSpec({ animSpeed: v === 1 ? undefined : v }) }}/>
+                  <b>{animSpeed(spec).toFixed(2)}×</b></label>
+                {animHasDirection(spec.animation) && <button type="button" className={`cv2-tog${spec.animDir === 1 ? ' on' : ''}`}
+                  title="Run the arrival from the other side — a wipe up becomes a wipe down"
+                  onClick={() => setSpec({ animDir: spec.animDir === 1 ? undefined : 1 })}>from the other side</button>}
+                <span className="cv2-note">{photos.length ? `${entranceLength(spec, 0).toFixed(2)}s for the first photo to land` : `${COLLAGE_LAYOUTS_ALL.length} arrangements, ${animLabelOf(spec.animation)} for all of them`}</span>
+              </div>
+              <div className="cv2-row">
+                <span className="cv2-lab">While</span>
+                {([['depth', 'Depth push-back', 'photos already landed shrink back and dim a little as each new one lands'],
+                   ['kenBurns', 'Ken Burns', 'each photo slowly pans and zooms after it lands'],
+                   ['sway', 'Idle sway', 'a gentle corkboard wobble once photos have landed']] as const).map(([key, label, hint]) =>
+                  <button type="button" key={key} className={`cv2-tog${spec[key] === true ? ' on' : ''}`}
+                          title={`${label} — ${hint}. A photo can still answer for itself in its own panel.`}
+                          onClick={() => setSpec({ [key]: spec[key] === true ? undefined : true } as Partial<CollageSpec>)}>{label}</button>)}
+              </div>
+              <div className="collage-shuffle-scope">
+                <span className="scope-lead">Random picks from</span>
+                {ANIM_FAMILIES.map(f => {
+                  const on = (spec.animFamilies ?? ANIM_FAMILIES).includes(f)
+                  return <button type="button" key={f} className={`cv2-tog${on ? ' on' : ''}`}
+                          aria-pressed={on} title={`${ANIM_FAMILY_LABEL[f]} — click to ${on ? 'leave it out of' : 'put it back in'} the random pick`}
+                          onClick={() => {
+                            const cur = spec.animFamilies ?? [...ANIM_FAMILIES]
+                            const next = on ? cur.filter(x => x !== f) : [...new Set([...cur, f])]
+                            // all of them on is the default, so it is not written at all
+                            setSpec({ animFamilies: next.length === ANIM_FAMILIES.length ? undefined : next })
+                          }}>{ANIM_FAMILY_LABEL[f]}</button>
+                })}
+                <button type="button" className={`cv2-tog${spec.animOneOfEach ? ' on' : ''}`} aria-pressed={spec.animOneOfEach === true}
+                        title="No two photos arrive the same way, as long as the pool has enough names for them."
+                        onClick={() => setSpec({ animOneOfEach: spec.animOneOfEach ? undefined : true })}>no repeats</button>
+                {spec.animSeed !== undefined && <button type="button" className="btn ghost tiny"
+                  title={`The roll that made this set used seed ${spec.animSeed}. Replay repeats exactly that one; Random picks a new seed.`}
+                  onClick={() => { roll('enter', false); roll('exit', false) }}>seed {spec.animSeed} · replay both lanes</button>}
+              </div>
+              <div className="collage-choices">{COLLAGE_EXIT_ROWS.map(e => <button key={e.id} type="button" className={exitChosen === e.id ? 'active' : ''} title={e.hint} onClick={() => setSpec({ exit: e.id === 'none' ? undefined : e.id as CollageExit })}>{e.label}</button>)}</div>
+              <div className="collage-anim-pick">
+                <AnimPicker phase="out" value={exitChosen === 'none' ? undefined : exitChosen as CollageAnimation} ariaLabel="Photo exit"
+                            onChange={() => undefined} onChangeExit={id => setSpec({ exit: id === 'none' ? undefined : id as CollageExitChoice })}/>
+                <button type="button" className="btn ghost small" disabled={!photos.length}
+                        title="Give every unlocked photo its own departure, picked at random from the families ticked above: an exit is an arrival, so the pool and the seed are shared."
+                        onClick={() => roll('exit', true)}><Shuffle size={12}/> Random</button>
+              </div>
+              <small className="collage-anim-hint">{animHint(exitChosen, true)}</small>
+              {hasExit && <div className="cv2-row">
+                <span className="cv2-lab">Departure</span>
+                <label title="How fast the photos leave: scales each photo's fly — and the arrival a chosen exit replays — together with the gap between photos. The slide length follows."><small>speed</small>
+                  <input type="range" min={0.05} max={2} step={0.05} value={exitSpeed(spec)}
+                         onChange={event => { const v = Math.round(Number(event.target.value) * 20) / 20; setSpec({ exitSpeed: v === 1 ? undefined : v }) }}/>
+                  <b>{exitSpeed(spec).toFixed(2)}×</b></label>
+                <button type="button" className={`cv2-tog${spec.exitReverse === true ? ' on' : ''}`}
+                        title="Flip the order the photos leave: the last (top) photo disappears first instead of the first one."
+                        onClick={() => setSpec({ exitReverse: spec.exitReverse ? undefined : true })}>reverse order</button>
+                <span className="cv2-note">{exitTotal(spec).toFixed(2)}s of leaving · the tiles above play the departure the preview and the MP4 run</span>
+              </div>}
+            </Section>
+
+            {/* ==================== the slide's own length, variation and dressing ============ */}
+            <Section id="slide" title="Slide" hint={`${total.toFixed(2)}s · seed ${spec.seed}`}>
+              <div className="cv2-row">
+                <span className="cv2-lab">Hold after last</span>
+                <NumberStepper value={spec.hold ?? 2} min={0} max={60} step={0.5} ariaLabel="Hold after the last photo"
+                               onChange={v => setSpec({ hold: Math.max(0, v) })}/>
+                <span className="cv2-note">How long the photos stay on screen after the last one lands. A time written into a row outranks it — the hold is a floor, never an addition.</span>
+              </div>
+              <div className="cv2-row">
+                <span className="cv2-lab">Every photo</span>
+                {anyEntrance && <label title="Set every photo's wait to the same value"><small>waits</small>
+                  <NumberStepper value={photos.length ? photoDelay(spec, 0) : 0.5} min={0} max={30} step={0.5} ariaLabel="Wait for every photo" onChange={setAllWaits}/></label>}
+                {anyEntrance && <button type="button" className="cv2-tog" title="Reset every wait to the even auto-stagger" onClick={spreadEvenly}>spread evenly</button>}
+                {photos.length > 0 && <label title="Scale the whole collage while preserving the current relative sizes"><small>all sizes</small>
+                  <input type="range" className="collage-all-size-slider" min={50} max={300} step={1} value={averageSize} aria-label="Scale all photo sizes together"
+                         onChange={event => setAllSizes(Number(event.target.value) / 100)}/>
+                  <b>{averageSize}%</b></label>}
+                <button type="button" className="cv2-tog" title="Reset every photo to the layout's default size" onClick={resetSizes}>reset sizes</button>
+              </div>
+              <div className="collage-choices">{COLLAGE_STICKERS.map(s => <button key={s.id} type="button" className={(spec.stickers ?? 'none') === s.id ? 'active' : ''} title={s.hint} onClick={() => setSpec({ stickers: s.id === 'none' ? undefined : s.id as CollageStickers })}>{s.label}</button>)}</div>
+              <small>{COLLAGE_STICKERS.find(s => s.id === (spec.stickers ?? 'none'))?.hint}</small>
+              <div className="collage-choices">{COLLAGE_CAMERAS.map(c => <button key={c.id} type="button" className={(spec.camera ?? 'none') === c.id ? 'active' : ''} title={c.hint} onClick={() => setSpec({ camera: c.id === 'none' ? undefined : c.id })}>{c.label}</button>)}</div>
+              <small>{COLLAGE_CAMERAS.find(c => c.id === (spec.camera ?? 'none'))?.hint}</small>
+              <div className="collage-seed">
+                <NumberStepper value={spec.seed} min={1} max={999999} step={1} ariaLabel="Layout seed" onChange={v => setSpec({ seed: Math.max(1, Math.round(v)) || 1 })}/>
+                <button type="button" className="btn ghost" title="Re-roll the seeded arrangement — the same number always gives the same layout"
+                        onClick={() => setSpec({ seed: 1 + Math.floor(Math.random() * 9999) })}><Shuffle size={13}/> Shuffle</button>
+              </div>
+              <small>{spec.layout === 'free' ? 'Free layout ignores the seed — drag the photos on the preview, and turn them with the knob on the selected one.'
+                : spec.layout === 'template' ? `${template.label}: ${slotDelta > 0 ? `${slotDelta} extra photo${slotDelta === 1 ? '' : 's'} overlay the slots` : slotDelta < 0 ? `${-slotDelta} slot${slotDelta === -1 ? '' : 's'} still empty` : 'every slot filled'}. Shuffle does not move them; pick another page instead.`
+                : 'The seed pins the layout: the same number always arranges the photos identically, in the preview and in the MP4.'}</small>
+            </Section>
+
+            {/* ================================== the frame default ========================== */}
+            <Section id="frame" title="Frame" hint={defFrame.shape ?? 'rect'}>
+              <div className="collage-choices">{COLLAGE_FRAMES.map(f => <button key={f.id} type="button" className={defFrame.shape === f.id ? 'active' : ''} title={f.hint} onClick={() => setFrame({ shape: f.id })}>{f.label}</button>)}</div>
+              <small>{COLLAGE_FRAMES.find(f => f.id === defFrame.shape)?.hint} — this is the default for every photo; override one in its own panel.</small>
+              {defFrame.shape !== 'none' && <div className="cv2-row">
+                <span className="cv2-lab">Border</span>
+                <label title="Border thickness, as a share of the frame's width"><small>width</small>
+                  <NumberStepper value={defFrame.width ?? 0.5} min={0} max={12} step={0.1} ariaLabel="Frame thickness" onChange={v => setFrame({ width: Math.round(v * 10) / 10 })}/></label>
+                <label title="Border colour"><small>colour</small>
+                  <input type="color" value={`#${String(defFrame.color ?? 'ffffff').replace('#', '').slice(0, 6)}`} onChange={event => setFrame({ color: event.target.value })}/></label>
+                {defFrame.shape === 'rounded' && <label title="Corner radius, as a share of the shorter side"><small>radius</small>
+                  <NumberStepper value={defFrame.radius ?? 5} min={0} max={50} step={1} ariaLabel="Corner radius" onChange={v => setFrame({ radius: v })}/></label>}
+              </div>}
+              <button type="button" className={`cv2-tog${defFrame.shadow !== false ? ' on' : ''}`}
+                      title="A soft drop shadow under each photo's mat"
+                      onClick={() => setFrame({ shadow: defFrame.shadow === false })}>drop shadow</button>
+            </Section>
+
+            {/* ==================================== beat sync ================================== */}
+            <Section id="beats" title="Beat sync" hint={beatsReady ? `${spec.beats?.length} beats` : 'off'}>
+              <button type="button" className={`cv2-tog${spec.beatSync === true ? ' on' : ''}`} disabled={!anyEntrance}
+                      aria-pressed={spec.beatSync === true}
+                      title="Turn on to roll every photo landing forward to the next beat of the soundtrack — photos can share a beat, the 'pile lands on the drop' reveal."
+                      onClick={() => setSpec({ beatSync: spec.beatSync === true ? undefined : true })}><Clock3 size={12}/> snap to the music</button>
+              <p className="cv2-note">{beatHint}</p>
+              {/* One studio, one data path: `useCollageBeats` is the shipped popup's own, so the marker
+                  list, the authored lock and the kept-range maths are the same here as there. */}
+              {spec.beatSync === true && <BeatStudioPanel spec={specNow()} span={Math.max(0.5, total)} peaks={beatPeaks}
+                authored={spec.beatsAuthored === true}
+                status={beatStatus === 'analysing' ? 'Reading the soundtrack…' : beatStatus === 'nomusic' ? 'No soundtrack to read.' : undefined}
+                onWrite={patch => setSpec(patch)} onDetect={reanalyseBeats}
+                onApplyAbove={() => onApplyMarkers?.({ beats: spec.beats ?? [], ...(spec.beatsOff?.length ? { beatsOff: spec.beatsOff } : {}) })}/>}
             </Section>
 
             <Section id="background" title="Background">
@@ -642,8 +923,11 @@ export function CollageEditorV2({
             </Section>
 
             <Section id="captions" title="Captions" hint="style and effects live in the caption editor">
+              {/* The line itself, not only the way to its editor: the shipped popup lets you type the
+                  caption here, and `item.text` is the field both engines draw. */}
+              <textarea value={item.text ?? ''} placeholder="Add a caption on top of the photos…" onChange={event => livePatch({ text: event.target.value })}/>
               <div className="cv2-actions">
-                <button type="button" className="btn ghost small" onClick={onOpenCaption}>Open the caption editor</button>
+                <button type="button" className="btn ghost small" onClick={onOpenCaption}><Pencil size={11}/> Style &amp; effects…</button>
               </div>
               <p className="cv2-note">The slide's own title lives in the caption editor above. The line that rides a single photo — through its window, its tilt and its opacity — is in the photo's own panel, and both engines draw it from the same five numbers.</p>
             </Section>
