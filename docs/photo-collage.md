@@ -275,7 +275,7 @@ What follows from a per-photo lane:
   which stops the automatic detector overwriting it on the next soundtrack change. All three are
   absent, not empty, for a slide nobody edited. The rules live in one file per side
   (`src/beatStudio.ts`, `backend/app/beats.py`) and `backend/tests/beats_studio.mjs` runs the
-  TypeScript under node so they are compared marker for marker; `backend/tests/test_beats.py` is the
+  TypeScript under node so they are compared marker for marker; `backend/tests/test_beat_studio.py` is the
   fence, including the claim the feature rests on — a marker placed in the studio is the moment the
   photo arrives in the render, because `photo_start()` already snapped to that list.
 - **A swing pins only its own photo.** `pinAnchor(spec, i)` decides where the

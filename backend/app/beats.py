@@ -1,7 +1,7 @@
 """B8 — the marker studio's rules, in the engine the render reads.
 
 ``src/beatStudio.ts`` is the twin of this file, and ``backend/tests/beats_studio.mjs`` runs the
-TypeScript under node so the two can be compared marker for marker (``tests/test_beats.py`` does the
+TypeScript under node so the two can be compared marker for marker (``tests/test_beat_studio.py`` does the
 comparing). The studio is the first thing that lets a person write into ``spec.beats``, which both
 engines have read verbatim since the beat work shipped: ``next_beat()`` snaps an arrival to it,
 ``beat_punches()`` finds the punches inside a window, and ``renderer.detect_beats()`` fills it from

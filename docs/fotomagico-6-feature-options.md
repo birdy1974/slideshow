@@ -225,7 +225,7 @@ rules; and "the same rules apply to newly inserted media"). Mostly UI.
 missing is a Music / Ambience / Narration lane model and a percentage.
 
 **B8 ✅ — Marker studio.** Shipped on this branch: `src/BeatStudioPanel.tsx` over the rules in
-`src/beatStudio.ts` (twin: `backend/app/beats.py`, fence: `backend/tests/test_beats.py`). Waveform
+`src/beatStudio.ts` (twin: `backend/app/beats.py`, fence: `backend/tests/test_beat_studio.py`). Waveform
 from `/api/media/waveform`, tap-to-add, `M` tap-tempo with a stale-run reset, active/inactive markers
 (`beatsOff`, which the engines never read), ⌥-drag offset of the whole set, a fill every 1/2/4 beats
 from an offset, and "Apply to the slides above" as a bulk write of the same fields. What was *not*
