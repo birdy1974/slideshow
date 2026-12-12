@@ -73,22 +73,52 @@ def _item(camera: str | None) -> dict:
 
 
 class _Track:
-    """Per-frame soft area and centroid of the red photo in the rendered output."""
+    """Per-frame soft area and centroid of the red photo in the rendered output.
+
+    A frame with no redness at all has no centroid: it is a fraction divided by zero, and
+    the lead-in is exactly that. The slide opens on the tail of the previous frame and on
+    the photo's own arrival (the cascade puts photo 0 at ~0.15 s after the lead-in), so the
+    first frames of the render are the grey bed, and `cx`/`cy` are `None` there. Everything
+    that reads a centroid has to ask whether the photo was on screen first — which is also
+    what makes `window()` the honest place to measure a camera from.
+    """
 
     def __init__(self, frames: list[bytes]):
         self.area: list[float] = []
-        self.cx: list[float] = []
-        self.cy: list[float] = []
+        self.cx: list[float | None] = []
+        self.cy: list[float | None] = []
         for f in frames:
             total = sum(f)
+            self.area.append(total / 255.0)
+            if total <= 0:
+                self.cx.append(None)
+                self.cy.append(None)
+                continue
             cols = [sum(f[x::W]) for x in range(W)]
             rows = [sum(f[y * W:(y + 1) * W]) for y in range(H)]
-            self.area.append(total / 255.0)
             self.cx.append(sum((x + 0.5) * v for x, v in enumerate(cols)) / total)
             self.cy.append(sum((y + 0.5) * v for y, v in enumerate(rows)) / total)
 
     def __len__(self) -> int:
         return len(self.area)
+
+    def window(self, ref: float | None = None, floor: float = 0.5) -> tuple[int, int]:
+        """The first and last frame the photo is measurably in.
+
+        `ref` is the photo's area in the *control* render, and it has to be the yardstick: a camera
+        that zooms to 2x quadruples the area, so measuring presence against this track's own peak
+        would report the photo as arriving halfway through the slide, and every frame the camera
+        actually moved would be discarded. With no reference — the control itself — the peak is the
+        steady area, which is what it should be. `floor` keeps the soft edge of an arrival from
+        passing for presence.
+        """
+        yard = ref if ref and ref > 0 else max(self.area)
+        if yard <= 0:
+            raise AssertionError("the photo never appears in the render")
+        on = [k for k, a in enumerate(self.area) if a >= yard * floor]
+        if not on:
+            raise AssertionError(f"the photo never reaches {yard * floor:.0f} of soft red area")
+        return on[0], on[-1]
 
 
 def _render(ffmpeg: str, item: dict, frames: int) -> tuple[_Track, list[bytes]]:
@@ -133,8 +163,16 @@ class CollageCameraRenderTest(unittest.TestCase):
         # The control: no camera → the scene is static, and its red photo's
         # centroid/area are the reference the camera runs are measured against.
         cls.scene, raw = _render(cls.ffmpeg, _item(None), cls.frames)
-        assert all(f == raw[0] for f in raw), "the control scene is not static — the test premise is broken"
-        assert cls.scene.area[0] > 400, "the red photo is missing from the control render"
+        # The reference is the *visible* window, not frame 0: the lead-in and the arrival are
+        # the grey bed and a partly-composited photo, and a camera measured against those would
+        # be measured against nothing. Inside the window the control must be dead still, or the
+        # whole premise of the module ("anything that moves is the camera") is void.
+        cls.start, cls.stop = cls.scene.window()
+        cls.ref = cls.scene.area[cls.start]
+        assert cls.ref > 400, f"the red photo is missing from the control render (peak area {cls.ref:.0f})"
+        assert all(f == raw[cls.start] for f in raw[cls.start:cls.stop + 1]), \
+            "the control scene moves inside its own window — the test premise is broken"
+        assert cls.stop - cls.start > 20, f"the photo is only on screen for {cls.stop - cls.start} frames"
 
     def _expected(self, spec: dict, k: int) -> tuple[float, float, float, float]:
         """(z, cx, cy, area) of the red photo in output pixels at frame k, per the twin."""
@@ -142,7 +180,7 @@ class CollageCameraRenderTest(unittest.TestCase):
         z = cs["z"]
         ox = cs["cx"] / 100 * W - W / (2 * z)          # window origin in scene pixels
         oy = cs["cy"] / 100 * H - H / (2 * z)
-        return z, (self.scene.cx[0] - ox) * z, (self.scene.cy[0] - oy) * z, self.scene.area[0] * z * z
+        return z, (self.scene.cx[self.start] - ox) * z, (self.scene.cy[self.start] - oy) * z, self.ref * z * z
 
     def _check_camera(self, camera: str, supersample: int | None = None) -> None:
         item = _item(camera)
@@ -152,13 +190,20 @@ class CollageCameraRenderTest(unittest.TestCase):
             track, _ = _render(self.ffmpeg, item, self.frames)
         ss = supersample or camera_supersample(W, H)
         twin = [self._expected(spec, k) for k in range(len(track))]
+        # Every assertion below compares the anchor photo with itself, so it runs inside the window
+        # where that photo is composited. Outside it the render is the grey bed, and bicubic edge
+        # bleed off the neighbouring blue photo reads as a pixel or two of redness — a centroid of
+        # pure noise, which the twin has no answer for.
+        start, stop = track.window(self.ref)
 
         # 1. Smoothness — whenever the twin moves the anchor photo by more than
         #    MOVING_PX per frame, the render must move that frame too. The old
         #    camera (zoompan on the scene's own pixel grid) sat still for 2-3
         #    frames and then jumped a whole pixel.
         moving = 0
-        for k in range(1, len(track)):
+        for k in range(start + 1, stop + 1):
+            if track.cx[k] is None or track.cx[k - 1] is None:
+                continue
             z, ex, ey, _ = twin[k]
             _, px, py, _ = twin[k - 1]
             ideal = math.hypot(ex - px, ey - py)
@@ -174,18 +219,21 @@ class CollageCameraRenderTest(unittest.TestCase):
         #    truncates the window origin to its (supersampled) input grid and
         #    the zoom magnifies that, so allow one grid step plus the
         #    centroid measurement's own slack.
-        for k in range(len(track)):
+        for k in range(start, stop + 1):
+            if track.cx[k] is None:
+                continue
             z, ex, ey, _ = twin[k]
             where = f"{camera} frame {k} (t={k / FPS:.2f}s, z={z:.3f})"
             tol = 0.35 + 1.2 * z / ss
             self.assertLess(abs(track.cx[k] - ex), tol, f"{where}: cx {track.cx[k]:.2f} vs twin {ex:.2f}")
             self.assertLess(abs(track.cy[k] - ey), tol, f"{where}: cy {track.cy[k]:.2f} vs twin {ey:.2f}")
-            measured_z = math.sqrt(track.area[k] / self.scene.area[0])
+            measured_z = math.sqrt(track.area[k] / self.ref)
             self.assertLess(abs(measured_z - z), 0.02 + 0.01 * z, f"{where}: measured zoom {measured_z:.3f} vs twin {z:.3f}")
 
         # 3. And the camera really did move: first vs last frame.
-        travel = abs(track.cx[-1] - track.cx[0]) + abs(track.cy[-1] - track.cy[0])
-        growth = abs(track.area[-1] - track.area[0]) / self.scene.area[0] * 100
+        first, last = start, stop
+        travel = abs(track.cx[last] - track.cx[first]) + abs(track.cy[last] - track.cy[first])
+        growth = abs(track.area[last] - track.area[first]) / self.ref * 100
         self.assertGreater(travel + growth, 4.0, f"{camera}: no camera motion in the rendered output")
 
     def test_pan_drifts_across_the_scene(self):
