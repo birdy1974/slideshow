@@ -476,6 +476,77 @@ def luminance(hex_triplet: str) -> float:
     return 0.2126 * r + 0.7152 * g + 0.0722 * b
 
 
+class InterfaceSwitchTest(unittest.TestCase):
+    """The way between the two collage editors, in one component and in two places.
+
+    Three reports said the switch could not be found. The markup was in the tree both times, which
+    is the worst kind of bug: it proves nothing was broken and everything was invisible. So the fix
+    is not another tweak of the same pill — the label became a verb, the pill moved into the footer
+    as a sentence, and both editors now render one component instead of two hand-written copies that
+    had already started describing each other differently.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.v2 = (REPO / "src" / "CollageEditorV2.tsx").read_text(encoding="utf-8")
+        cls.app = (REPO / "src" / "App.tsx").read_text(encoding="utf-8")
+        cls.shared = (REPO / "src" / "CollageInterfaceSwitch.tsx").read_text(encoding="utf-8")
+        cls.css = (REPO / "src" / "styles.css").read_text(encoding="utf-8")
+
+    def test_there_is_one_switch_and_both_editors_use_it(self) -> None:
+        for source, who in ((self.v2, "the bar editor"), (self.app, "the original editor")):
+            self.assertIn("from './CollageInterfaceSwitch'", source, f"{who} stopped importing the switch")
+            self.assertIn('<CollageInterfaceSwitch current="', source, f"{who} stopped rendering it")
+            self.assertNotIn('className="frame-layout-toggle editor-switch"', source,
+                         f"{who} went back to hand-writing the pill: two copies drift")
+        self.assertIn('current="bars"', self.v2)
+        self.assertIn('current="original"', self.app)
+
+    def test_the_other_side_is_a_verb(self) -> None:
+        """"Bars" is a state. "Open with bars" is a button, and that is the difference the reports were
+        about — so the words are asserted, not just the element."""
+        for words in ("Open original", "Open with bars",
+                      "Open this collage in the original editor", "Open this collage with the timing bars"):
+            self.assertIn(words, self.shared, f"the switch stopped saying {words!r}")
+        # the side you are on keeps its short name; the side you can reach says what it does
+        self.assertIn("live ? SIDE[key].name : ENTER_SHORT[key]", self.shared)
+
+    def test_the_switch_is_also_in_the_footer(self) -> None:
+        for source, who in ((self.v2, "bars"), (self.app, "original")):
+            self.assertIn(f'<CollageInterfaceAction current="{who}" onSwitch={{onSwitchEditor}}/>', source,
+                          f"the {who} editor's footer lost its way across")
+        self.assertIn("if (!onSwitch) return null", self.shared)
+
+    def test_the_pill_cannot_be_squeezed_out_of_the_header(self) -> None:
+        """.preview-top is a 60px row that also carries a title, a status line, a layout toggle and two
+        buttons; the switch is the least expendable and the easiest to push out of sight."""
+        self.assertIn(".editor-switch{flex:0 0 auto}", self.css)
+        self.assertIn(".editor-switch{flex:0 0 auto}", self.css.split(".editor-switch button.active")[0])
+
+    def test_every_class_the_switch_paints_has_a_rule(self) -> None:
+        """A component that renders a class nothing styles looks like a bug, not a button."""
+        for name in ("frame-layout-toggle", "editor-switch", "editor-build"):
+            self.assertIn("." + name, self.css, f".{name} is painted with no rule behind it")
+        self.assertIn(".editor-build{", self.css)
+        self.assertIn(".collage-editor .modal-foot,.collage-v2 .modal-foot{", self.css)
+
+    def test_the_bundle_says_when_it_was_made(self) -> None:
+        """Half of 'it is still not visible' is 'you are not looking at it'. The footer answers that
+        without an argument, so the stamp has to survive both build modes."""
+        cfg = (REPO / "vite.config.ts").read_text(encoding="utf-8")
+        self.assertIn("__BUILD__", cfg)
+        self.assertIn("name: 'build-stamp'", cfg, "the stamp moved back to `define`, which dev does not apply")
+        self.assertIn("plugins: [react(), buildStamp()]", cfg, "the stamp plugin is defined but never installed")
+        self.assertIn("id.endsWith('src/buildStamp.ts')", cfg, "the stamp plugin no longer guards against itself")
+        self.assertIn("code.replaceAll('__BUILD__', JSON.stringify(BUILD_STAMP))", cfg,
+                      "the stamp plugin is installed but substitutes nothing")
+        stamp = (REPO / "src" / "buildStamp.ts").read_text(encoding="utf-8")
+        self.assertIn("typeof __BUILD__ === 'string' ? __BUILD__ : 'unbuilt'", stamp)
+        self.assertIn("{BUILD_STAMP}", self.v2)
+        self.assertIn("{BUILD_STAMP}", self.app)
+        env = (REPO / "src" / "vite-env.d.ts").read_text(encoding="utf-8")
+        self.assertIn("declare const __BUILD__: string", env)
+
 class LookAcrossTest(unittest.TestCase):
     """Four things were still wrong with the second interface after it wore the app's clothes: a way
     across nobody could see, animation pickers made of words, an exit list shorter than the engine's,
@@ -492,17 +563,18 @@ class LookAcrossTest(unittest.TestCase):
 
     # ---------------------------------------------------------------- the way across
     def test_both_headers_offer_the_other_interface(self) -> None:
-        """`btn ghost` inside the dark popup used to paint near-white ink on a near-white chip, so
-        "New editor" was an empty space in the header. A single button is also a poor affordance for
-        a two-way choice: the group marks where you are and highlights the half you can still pick."""
-        for name, source in (("old popup", self.app), ("new popup", self.v2)):
-            head = source[source.index('className="preview-top"'):]
-            group = head[head.index("frame-layout-toggle editor-switch"):]
-            group = group[:group.index("</div>}" if name == "old popup" else "</div>")]
-            self.assertEqual(group.count('className="active"'), 1, f"{name} does not mark which interface you are in")
-            self.assertEqual(group.count("onClick={onSwitchEditor}"), 1, f"{name} offers more than one way across")
-            for token in ("Original", "Bars"):
-                self.assertIn(token, group, f"{name}'s way across lost the {token} half")
+        """A single button is a poor affordance for a two-way choice, so the group marks where you are
+        and highlights the half you can still pick — and it is asked of the component now, because the
+        two popups used to hand-write their own pills and had already started wording them apart."""
+        for source, who in ((self.v2, "bars"), (self.app, "original")):
+            self.assertIn(f'<CollageInterfaceSwitch current="{who}" onSwitch={{onSwitchEditor}}/>', source,
+                          f"the {who} popup's header no longer offers the way across")
+        shared = (REPO / "src" / "CollageInterfaceSwitch.tsx").read_text(encoding="utf-8")
+        self.assertEqual(shared.count("className={live ? 'active' : ''}"), 1,
+                         "the group stopped marking which interface you are in")
+        self.assertEqual(shared.count("onClick={live ? undefined : onSwitch}"), 1,
+                         "the group offers more than one way across")
+        self.assertEqual(shared.count("aria-disabled={live || undefined}"), 1)
 
     def test_a_ghost_chip_in_a_dark_popup_has_readable_ink(self) -> None:
         rule = re.search(r"\.frame-editor \.btn\.ghost\{([^}]*)\}", self.css)

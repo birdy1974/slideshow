@@ -1237,6 +1237,11 @@ main{max-width:1680px;margin:auto;padding:34px 36px 70px}.project-heading{displa
 /* Both collage popups carry the same `.frame-layout-toggle` group to get across, so the group itself
    needs nothing new. This only says which half is still a choice: the marked half is where you are
    (and does nothing), so the *other* one takes the accent the app uses for anything live. */
+/* Never squeezed out of the header. `.preview-top` is a 60px flex row that also carries a title and
+   a status line, and this control is the way between two whole interfaces — the one thing in the bar
+   that must not be the first to vanish when the popup gets narrow. `flex:0 0 auto` costs the status
+   line some wrapping, which is what it is for. */
+.editor-switch{flex:0 0 auto}
 .editor-switch button.active{cursor:default}
 .editor-switch button:not(.active){color:#cfe0b4}
 .editor-switch button:not(.active) svg{color:var(--lime)}
@@ -1728,7 +1733,10 @@ main{max-width:1680px;margin:auto;padding:34px 36px 70px}.project-heading{displa
 .collage-bar-zone.rest.in{left:0;border-right:1px solid #ffffff33}
 .collage-bar-zone.rest.out{right:0;border-left:1px solid #ffffff33}
 .collage-bar-handle{position:absolute;top:0;bottom:0;background:linear-gradient(90deg,#8ea0b833,#8ea0b814);border-left:1px dashed #8ea0b866;pointer-events:none}
-.collage-bar-line{position:absolute;top:-2px;bottom:-2px;width:8px;margin-left:-4px;border:0;padding:0;border-radius:3px;background:#e8ecdf;box-shadow:0 0 0 1px #141a0c99;cursor:ew-resize;touch-action:none}
+/* The four handles, children of the track (see CollageTimingBars): their `left` is a percentage of
+   the timeline, which is the only space a boundary has a meaning in. ±1px is the row's own height
+   plus a pixel, so a handle reads as a tick crossing the bar rather than a mark inside it. */
+.collage-bar-line{position:absolute;top:-1px;bottom:-1px;width:8px;margin-left:-4px;border:0;padding:0;border-radius:3px;background:#e8ecdf;box-shadow:0 0 0 1px #141a0c99;cursor:ew-resize;touch-action:none}
 .collage-bar-line:hover{background:#fff}
 .collage-bar-line.start{background:#eef1e8}
 .collage-bar-line.land{background:#a3cd63}
@@ -2384,6 +2392,12 @@ html.modal-open,html.modal-open body{overflow:hidden}
 .cv2-chip.drop{border-color:var(--lime);border-style:dashed}
 .cv2-chip.add{width:64px;min-height:70px;display:grid;place-items:center;border-style:dashed;color:#9aa293;font:700 10px Manrope;background:#1a1d18}
 .cv2-chip.add:hover{color:var(--lime)}
+/* The build stamp in both collage footers, and the footer itself allowed to breathe: it now carries
+   a sentence-long action as well as the technical span, and a 66px row with `white-space` defaults
+   would clip the words rather than wrap them. */
+.editor-build{margin-left:auto;font:700 8px Manrope;letter-spacing:.6px;color:#8b907f;text-transform:uppercase;white-space:nowrap}
+.collage-editor .modal-foot,.collage-v2 .modal-foot{height:auto;min-height:66px;padding:10px 20px;flex-wrap:wrap}
+.collage-editor .modal-foot .btn,.collage-v2 .modal-foot .btn{height:30px}
 .cv2-empty{font-size:11px;color:#92978e;background:#20231f;border:1px dashed #494e45;border-radius:10px;padding:14px;line-height:1.5}
 .cv2-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px 10px}
 .cv2-grid label,.cv2-extras label,.cv2-inline,.cv2-row label{display:flex;align-items:center;gap:6px;font:700 9px Manrope;color:#9aa293;letter-spacing:.3px}
